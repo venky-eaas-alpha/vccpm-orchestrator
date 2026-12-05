@@ -11,7 +11,7 @@ account, and the same umpire, checks and reviews apply to all of them.
 | On-field Umpire | hook on every session (any engine) — blocks commits/deploys/secrets, logs every ball, holds play near usage limits |
 | Third Umpire | DRS on disputed security findings (`vccpm drs`) |
 | Captain | per-team owner: TODO.md → tasks → fielder briefs (`vccpm play`, `vccpm scout`) |
-| Analyst | per-team documentation: product, architecture, devops, security, status (`vccpm analyse`) |
+| Analyst | per-team documentation: pitch report (for the agents), product, architecture, devops, security, status (`vccpm analyse`) |
 | Fielders | cover (features) · slip (bugs) · wicketkeeper (QA) · deep (infra) · gully (docs) |
 | Short Leg | security review gate on every diff — critical = PR blocked + phone alert |
 | Third Man | automatic checks (no LLM): runs each changed package's test / typecheck / lint on the baseline and on the change — only NEW failures count, one automatic fix round (`checks.py`) |
@@ -188,7 +188,20 @@ Config: `board.toml` (globals, accounts, usage, dugout) and `teams/<key>.toml` (
    once (`[vccpm] check_retries`). Configure per repo with `checks` / `checks_auto` (see `checks.py`).
 3. Square Leg (quality) and Short Leg (security) review in parallel.
 4. Umpire: critical security → blocked; high security, blocking review issue or new check failure → Fix needed;
-   otherwise Ready for your approval. At most `max_fielders_total` fielders run at once on the machine.
+   medium security findings get one automatic fix round (`fix_mediums`); otherwise Ready for your approval.
+5. After you approve, leftover low / minor notes become a P2 "Hygiene" item in the repo's TODO.md.
+
+Around it:
+- **Pitch report** (`library/<team>/pitch.md`, written by `vccpm analyse <team> --kind pitch`): layout, exact
+  build / test / lint commands, conventions and known failing checks per repo. The captain reads all of it; each
+  fielder and Square Leg get their repo's section, so nobody rediscovers the basics every task.
+- **No clashing work**: the captain predicts each task's files; a task waits (`clash_wait_min`) while another
+  running task touches the same files, instead of both finishing and needing a merge.
+- **One-at-a-time capacity**: at most `max_fielders_total` fielders run at once on the machine; others queue.
+- **Cheaper docs**: `vccpm analyse` skips documents whose repos haven't changed (`--force` to redo); set
+  `[models] analyst = "<model>"` to write docs with a cheaper model.
+- **Measure it**: `vccpm scorecard --quality` shows per team the first-pass rate, Third Man runs that caught
+  breakage, security and review findings by severity, rejections and cost per approved task.
 
 ## Learning loop (Coach)
 - Signals: Short Leg findings, umpire denials, rejections + `vccpm feedback` notes, retries/maidens/timeouts,
@@ -229,8 +242,8 @@ Config: `board.toml` (globals, accounts, usage, dugout) and `teams/<key>.toml` (
 | | `vccpm hold <task>` · `vccpm release <task>` | park a task / let captains pick it again |
 | Security | `vccpm review <task\|team>` · `vccpm findings` · `vccpm drs <finding>` | Short Leg review or full sweep · open findings · Third Umpire appeal |
 | Learning | `vccpm coach <team>` · `vccpm lessons list\|add\|retire\|approve` · `vccpm feedback <task> "…"` | the Coach's lessons and your feedback |
-| Docs | `vccpm analyse <team\|all>` | Analyst refreshes `library/<team>/` |
-| Watch | `vccpm scorecard [--narrate]` · `vccpm umpire` · `vccpm events` | score · stalls and denials · ball-by-ball log |
+| Docs | `vccpm analyse <team\|all> [--kind pitch,…] [--force]` | Analyst refreshes `library/<team>/` (only what changed) |
+| Watch | `vccpm scorecard [--narrate] [--quality]` · `vccpm umpire` · `vccpm events` | score (or quality view) · stalls and denials · ball-by-ball log |
 | Phone | `vccpm serve [--install]` · `vccpm pair` · `vccpm devices [--revoke ID]` | Dugout app server · pair a phone · paired devices |
 | Recovery | `vccpm resume <team>` · `vccpm stale-check` · `vccpm clean <task>` | continue after a usage hold · mark out-of-date changes · remove a task's workspace |
 

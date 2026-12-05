@@ -666,7 +666,8 @@ def captain_plan(b, p, n, ids, goal):
               f"Select up to {n} task(s) to play now."
               + (f"\nThe owner's goal for this innings: {goal}" if goal else "")
               + (f"\nThe owner asked specifically for: {', '.join(ids)}" if ids else "")
-              + coach.lessons_for(p["key"], "captain", limit=15))
+              + coach.lessons_for(p["key"], "captain", limit=15)
+              + pitch_for(p["key"], cap=6000))
     cwd = next((r["path"] for r in p["repos"] if r.get("primary")), p["repos"][0]["path"])
     say(f"🧢 Captain of {p['name']} is setting the field…")
     out, meta = run_claude(b, p, "captain", prompt, cwd, ROLES / "captain.md",
@@ -679,9 +680,49 @@ def captain_plan(b, p, n, ids, goal):
     return plan
 
 
+def _overlap(a, b):
+    """Do two path lists touch the same file or directory?"""
+    norm = lambda x: x.strip().strip("/").lstrip("./")  # noqa: E731
+    for x in map(norm, a):
+        for y in map(norm, b):
+            if x and y and (x == y or x.startswith(y + "/") or y.startswith(x + "/")):
+                return True
+    return False
+
+
+def wait_for_clashes(b, p, tid):
+    """Run tasks that will touch the same files one after another (the captain predicts each task's files),
+    instead of in parallel and merging later."""
+    import time
+    t = get_task(tid)
+    mine = json.loads(t.get("files") or "[]")
+    if not mine:
+        return
+    limit = time.time() + int(b["vccpm"].get("clash_wait_min", 60)) * 60
+    told = False
+    while True:
+        with connect() as con:
+            others = [dict(x) for x in con.execute(
+                "select id, files, status from tasks where project=? and repo=? and coalesce(subrepo,'')=? and id<>? "
+                "and status='in_progress'", (p["key"], t["repo"], t.get("subrepo") or "", tid))]
+        hit = [o["id"] for o in others if _overlap(mine, json.loads(o.get("files") or "[]"))]
+        if not hit:
+            return
+        if time.time() >= limit:
+            break
+        if not told:
+            told = True
+            log_event(p["key"], tid, "umpire", None, "clash_wait", f"same files as {', '.join(hit)}")
+            say(f"  ⏳ {tid}: waits for {', '.join(hit)} (same files) so the two changes don't clash")
+        time.sleep(30)
+    say(f"  ⚠ {tid}: still overlapping after the wait — batting anyway; it may need Refresh before approval")
+
+
 def fielder_bat(b, p, tid):
     t = get_task(tid)
     pos = t["position"] or "cover"
+    if t["status"] != "in_progress":
+        wait_for_clashes(b, p, tid)
     try:
         wd = prepare_crease(p, t)
     except Exception as e:
@@ -697,6 +738,7 @@ def fielder_bat(b, p, tid):
               + (f"\nPrevious attempt feedback:\n{t['report']}\n" if t.get("report") and t["attempts"] else "")
               + fix_list(tid)
               + CHECKS_NOTE
+              + pitch_for(p["key"], t["repo"], t.get("subrepo"))
               + coach.lessons_for(p["key"], pos, t["repo"]))
     out, meta = run_claude(b, p, pos, prompt, wd, ROLES / "fielders" / f"{pos}.md", task_id=tid,
                            allowed=["Read", "Glob", "Grep", "Edit", "Write", "Bash", "NotebookEdit"],
@@ -815,6 +857,15 @@ def reviews(b, p, tid):
     if "held" in held:
         return
     gate(b, p, tid)
+    t = get_task(tid)
+    mediums = [f for f in open_findings(tid) if (f.get("kind") or "security") == "security" and f["severity"] == "medium"]
+    state = json.loads(t.get("checks") or "{}")
+    if t["status"] == "ready" and mediums and b["vccpm"].get("fix_mediums", True) and not state.get("medium_round"):
+        state["medium_round"] = True
+        set_task(tid, checks=json.dumps(state), status="in_progress")
+        log_event(p["key"], tid, "umpire", None, "medium_round", f"{len(mediums)} medium security finding(s)")
+        say(f"  ↩ {tid}: {len(mediums)} medium security finding(s) — one fix round before it comes to you")
+        fielder_bat(b, p, tid)
 
 
 def squareleg_review(b, p, tid):
@@ -828,6 +879,7 @@ def squareleg_review(b, p, tid):
               f"\nFielder's report: {json.dumps({k: rep_f.get(k) for k in ('summary', 'tests', 'acceptance')})[:3000]}\n"
               f"\nThird Man (automatic checks, baseline vs change): {chk.get('summary', 'not run')}\n"
               + (checks.feedback(chk.get("compare") or {})[:3000] if (chk.get("compare") or {}).get("regressions") else "")
+              + pitch_for(p["key"], t["repo"], t.get("subrepo"), cap=2500)
               + coach.lessons_for(p["key"], "squareleg", t["repo"]))
     out, meta = run_claude(b, p, "squareleg", prompt, t["workdir"], ROLES / "squareleg.md", task_id=tid,
                            allowed=["Read", "Glob", "Grep", "Bash"], denied=["Edit", "Write", "NotebookEdit"],
@@ -1136,7 +1188,8 @@ def play_team(a, key):
             continue
         pos = s.get("position") if s.get("position") in POSITIONS else "cover"
         brief = s.get("brief", "") + ("\nAcceptance:\n- " + "\n- ".join(s["acceptance"]) if s.get("acceptance") else "")
-        set_task(t["id"], position=pos, brief=brief, subrepo=s.get("subrepo") or t["subrepo"])
+        set_task(t["id"], position=pos, brief=brief, subrepo=s.get("subrepo") or t["subrepo"],
+                 files=json.dumps([str(x) for x in (s.get("files") or [])][:40]))
         (prop if repo_of(p, t["repo"])["confirm_before_change"] else bat).append(t["id"])
         say(f"  ▸ {t['id']} [{t['priority']}] {t['title'][:70]}  → {pos}")
     if b["vccpm"].get("approve_plan", True) and not getattr(a, "go", False):
@@ -1395,6 +1448,7 @@ def approve_task(tid, ask, accept_high=False, show_diff=False):
         if t["todo_path"] and (r["todo_writable"] or ask("mark_todo", f"Also mark it done in {t['todo_path']}?")):
             todo.update(t["todo_path"], p["prefix"], r["key"], t["id"], status="done", owner=f"vccpm/{t['position']}")
         log_event(p["key"], t["id"], "owner", None, "approved", t["status"])
+        file_hygiene(p, t)
         check_stale(p["key"], r["key"])
 
 
@@ -1452,6 +1506,25 @@ def cmd_go(a):
     tids = [get_task(x)["id"] for x in tids]
     go_many(tids)
     say("\nEnd of over. `vccpm scorecard` for the score.")
+
+
+def file_hygiene(p, t):
+    """After approval: low security findings and minor review issues left on the task become one P2 TODO item."""
+    left = [f for f in open_findings(t["id"]) if f["severity"] in ("low", "minor")]
+    if not left:
+        return
+    r = repo_of(p, t["repo"])
+    if r["backlog"] == "linked" or not r["todo_writable"]:
+        return
+    note = "; ".join(f"{f['title']} ({f['file']}:{f['line']})" for f in left[:8]) + (" …" if len(left) > 8 else "")
+    try:
+        add_task(p["key"], f"Hygiene: {len(left)} minor review/security note(s) left by {t['id']}", "P2",
+                 repo=t["repo"], subrepo=t.get("subrepo") or "", note=note[:600])
+    except SystemExit as e:
+        say(f"  (hygiene task not filed: {e})")
+        return
+    with connect() as con:
+        con.executemany("update findings set status='deferred' where id=?", [(f["id"],) for f in left])
 
 
 def add_task(team, title, priority="P1", repo=None, subrepo="", note="", for_task=None):
@@ -1637,7 +1710,51 @@ def coach_metrics(con, key):
     }
 
 
+def quality_board(days=30):
+    """Per team: how good is the work, not just how much."""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
+    out = {}
+    with connect() as con:
+        for k in board()["projects"]:
+            q = lambda sql, *a: con.execute(sql, (k, *a)).fetchall()  # noqa: E731
+            fin = q("select id, attempts from tasks where project=? and updated>? and status in "
+                    "('ready','done','committed','needs_fix','blocked_security')", since)
+            n = len(fin)
+            first = sum(1 for x in fin if (x["attempts"] or 0) <= 1)
+            chk = q("select detail from events where project=? and ts>? and kind='checks'", since)
+            red = sum(1 for x in chk if "NEW failure" in (x["detail"] or ""))
+            sec = {r["severity"]: r["c"] for r in q("select severity, count(*) c from findings where project=? and created>? "
+                                                      "and coalesce(kind,'security')='security' group by severity", since)}
+            qual = {r["severity"]: r["c"] for r in q("select severity, count(*) c from findings where project=? and created>? "
+                                                       "and kind='quality' group by severity", since)}
+            rej = q("select count(*) c from events where project=? and ts>? and kind='rejected'", since)[0]["c"]
+            cost = q("select coalesce(sum(cost_usd),0) c, count(*) n from overs where project=? and started>?", since)[0]
+            done = q("select count(*) c from tasks where project=? and updated>? and status in ('done','committed')", since)[0]["c"]
+            out[k] = {"finished": n, "first_pass": round(100 * first / n) if n else None,
+                      "checks": len(chk), "checks_red": red, "security": sec, "quality": qual, "rejected": rej,
+                      "sessions": cost["n"], "cost": round(cost["c"], 2), "done": done,
+                      "cost_per_done": round(cost["c"] / done, 2) if done else None}
+    return out
+
+
 def cmd_scorecard(a):
+    if getattr(a, "quality", False):
+        qb = quality_board(a.days)
+        say(f"\n📐  QUALITY — last {a.days} days\n")
+        hdr = (f"{'Team':<14}{'Finished':>9}{'1st pass':>9}{'Checks':>8}{'Broke':>6}{'Sec C/H/M/L':>13}"
+               f"{'Review B/M/m':>14}{'Rejected':>9}{'Sessions':>9}{'$/done':>8}")
+        say(hdr)
+        say("─" * len(hdr))
+        for k, d in qb.items():
+            s_, q_ = d["security"], d["quality"]
+            say(f"{k:<14}{d['finished']:>9}{(str(d['first_pass']) + '%') if d['first_pass'] is not None else '—':>9}"
+                f"{d['checks']:>8}{d['checks_red']:>6}"
+                f"{'/'.join(str(s_.get(x, 0)) for x in ('critical', 'high', 'medium', 'low')):>13}"
+                f"{'/'.join(str(q_.get(x, 0)) for x in ('blocking', 'major', 'minor')):>14}"
+                f"{d['rejected']:>9}{d['sessions']:>9}{('$' + str(d['cost_per_done'])) if d['cost_per_done'] is not None else '—':>8}")
+        say("\n1st pass = finished without a second fielder round · Broke = Third Man runs that found new failures · "
+            "$/done = session cost (Claude-reported) per approved task")
+        return
     data = scoreboard()
     say(f"\n🏏  VCCPM SCORECARD — {datetime.now().strftime('%a %d %b %Y %H:%M')}\n")
     hdr = f"{'Match':<14}{'Target':>7}{'Runs':>6}{'InPlay':>7}{'Await':>6}{'Prop':>5}{'Wkts':>5}{'Fix':>4}" \
@@ -1923,12 +2040,86 @@ def cmd_usage(a):
 
 
 # ── Analyst: per-team documentation writer ──────────────────────────────────
-DOC_KINDS = ["product", "architecture", "devops", "security", "status"]
+DOC_KINDS = ["pitch", "product", "architecture", "devops", "security", "status"]
 LIBRARY = HOME / "library"
+
+
+def pitch_for(key, repo=None, subrepo=None, cap=4000):
+    """The Analyst's pitch report (library/<team>/pitch.md): the whole thing, or one repo / sub-repo section."""
+    f = LIBRARY / key / "pitch.md"
+    if not f.exists():
+        return ""
+    text = f.read_text(errors="replace")
+    if repo:
+        parts = re.split(r"(?m)^## repo: ", text)
+        sec = next((x for x in parts[1:] if x.split("\n", 1)[0].strip().strip("`") == repo), "")
+        if sec and subrepo:
+            sub = re.split(r"(?m)^### ", sec)
+            head = sub[0]
+            one = next((x for x in sub[1:] if x.split("\n", 1)[0].strip().strip("`") == subrepo), "")
+            sec = head + ("### " + one if one else "")
+        text = ("## repo: " + sec) if sec else ""
+    if not text.strip():
+        return ""
+    if len(text) > cap:
+        text = text[:cap] + "\n… (truncated; full report in the team library)"
+    return ("\n\nPITCH REPORT (the Analyst's notes on this repo: layout, exact build/test commands, conventions, known "
+            "failing tests). Use it instead of rediscovering these:\n" + text + "\n")
+
+
+def pitch_facts(p):
+    """Facts the Analyst can't see itself: the Third Man's detected commands and checks already failing in recent tasks."""
+    facts = {}
+    for r in p["repos"]:
+        root = r["path"]
+        pkgs = ["."] if any((root / m).exists() for m in checks.MARKERS) else []
+        try:
+            pkgs += sorted(d.name for d in root.iterdir() if d.is_dir() and not d.name.startswith(".")
+                           and any((d / m).exists() for m in checks.MARKERS))[:25]
+        except OSError:
+            pass
+        facts[r["key"]] = {"detected_checks": {rel: [c.get("cmd") or c.get("skip") for c in checks.detect(root, rel)]
+                                               for rel in pkgs}}
+    with connect() as con:
+        for t in con.execute("select repo, subrepo, checks from tasks where project=? and checks is not null "
+                             "order by updated desc limit 30", (p["key"],)):
+            red = ((json.loads(t["checks"] or "{}")).get("compare") or {}).get("already_failing") or []
+            if red and t["repo"] in facts:
+                facts[t["repo"]].setdefault("already_failing_seen", set()).update(
+                    f"{t['subrepo'] + '/' if t['subrepo'] else ''}{x}" for x in red)
+    for v in facts.values():
+        if "already_failing_seen" in v:
+            v["already_failing_seen"] = sorted(v["already_failing_seen"])[:20]
+    return facts
 
 
 def cmd_analyse(a):
     for_teams(a, analyse_team)
+
+
+def repos_fingerprint(p):
+    """Changes when any team repo changes: git HEAD + working-tree status per repo / sub-repo, newest mtime for sandboxes."""
+    import hashlib
+    h = hashlib.sha256()
+    for r in p["repos"]:
+        roots = [r["path"]]
+        if r["mode"] == "umbrella":
+            roots = sorted(d for d in r["path"].iterdir() if (d / ".git").exists())
+        for root in roots:
+            if (root / ".git").exists():
+                h.update(sh(["git", "rev-parse", "HEAD"], cwd=root, check=False).encode())
+                h.update(sh(["git", "status", "--porcelain"], cwd=root, check=False).encode())
+            else:
+                newest = 0.0
+                for dp, dn, fn in os.walk(root):
+                    dn[:] = [d for d in dn if d not in checks.SKIP_PARTS and not d.startswith(".")]
+                    for f in fn[:500]:
+                        try:
+                            newest = max(newest, os.stat(os.path.join(dp, f)).st_mtime)
+                        except OSError:
+                            pass
+                h.update(f"{root}:{newest}".encode())
+    return h.hexdigest()[:16]
 
 
 def analyse_team(a, key):
@@ -1937,6 +2128,19 @@ def analyse_team(a, key):
     kinds = [k for k in (a.kind.split(",") if a.kind else DOC_KINDS) if k in DOC_KINDS]
     lib = LIBRARY / key
     lib.mkdir(parents=True, exist_ok=True)
+    fp_file = lib / ".fingerprint.json"
+    fp = repos_fingerprint(p)
+    try:
+        last = json.loads(fp_file.read_text())
+    except (OSError, ValueError):
+        last = {}
+    if not getattr(a, "force", False):
+        same = [k for k in kinds if k != "status" and last.get(k) == fp and (lib / f"{k}.md").exists()]
+        if same:
+            say(f"📊 Analyst ({key}): repos unchanged since the last run — skipping {', '.join(same)} (--force to redo)")
+        kinds = [k for k in kinds if k not in same]
+    if not kinds:
+        return
     with connect() as con:
         pending = [dict(r) for r in con.execute(
             "select id, priority, repo, title, status from tasks where project=? and status not in ('done','committed','retired') "
@@ -1947,7 +2151,7 @@ def analyse_team(a, key):
         findings = [dict(r) for r in con.execute(
             "select severity, title, file, line, status, task_id from findings where project=? and status in "
             "('open','upheld','inconclusive') order by severity", (key,))]
-    ctx = {"team": p["name"], "account": p["account"],
+    ctx = {"team": p["name"], "account": p["account"], "third_man_facts": pitch_facts(p),
            "repos": [{"key": r["key"], "path": str(r["path"]), "mode": r["mode"]} for r in p["repos"]],
            "security_focus": p.get("security_focus", ""), "score": scoreboard().get(key),
            "open_tasks": pending, "recently_done": done, "open_findings": findings,
@@ -1966,6 +2170,10 @@ def analyse_team(a, key):
         say(f"  {'✓' if out.exists() else '✗'} {p['key']}/{kind}.md")
     with ThreadPoolExecutor(max_workers=b["vccpm"]["max_parallel_fielders"]) as ex:
         list(ex.map(write, kinds))
+    for k in kinds:
+        if (lib / f"{k}.md").exists():
+            last[k] = fp
+    fp_file.write_text(json.dumps(last, indent=1))
     docs = sorted(lib.glob("*.md"))
     (lib / "README.md").write_text(
         f"# {p['name']} — team library\n\nWritten by the VCCPM Analyst. Refresh with `vccpm analyse {key}`.\n\n"
@@ -2441,14 +2649,17 @@ def main():
     s = sp.add_parser("review", help="Short Leg: task review or full project sweep"); s.add_argument("target"); s.set_defaults(f=cmd_review)
     s = sp.add_parser("findings", help="open security appeals"); s.add_argument("target", nargs="?"); s.set_defaults(f=cmd_findings)
     s = sp.add_parser("drs", help="Third Umpire reviews a finding"); s.add_argument("finding", type=int); s.add_argument("--reason"); s.set_defaults(f=cmd_drs)
-    s = sp.add_parser("scorecard", help="referee's scorecard"); s.add_argument("--narrate", action="store_true"); s.set_defaults(f=cmd_scorecard)
+    s = sp.add_parser("scorecard", help="referee's scorecard"); s.add_argument("--narrate", action="store_true")
+    s.add_argument("--quality", action="store_true", help="quality view: first-pass rate, checks, findings, cost per task")
+    s.add_argument("--days", type=int, default=30); s.set_defaults(f=cmd_scorecard)
     s = sp.add_parser("umpire", help="stalls, waiting items, recent denials"); s.add_argument("--fix", action="store_true"); s.set_defaults(f=cmd_umpire)
     s = sp.add_parser("events", help="ball-by-ball log"); s.add_argument("target", nargs="?"); s.add_argument("-n", type=int, default=40); s.set_defaults(f=cmd_events)
     s = sp.add_parser("clean", help="remove a task's worktree/sandbox"); s.add_argument("task"); s.set_defaults(f=cmd_clean)
     s = sp.add_parser("usage", help="subscription usage per account (5-hour + weekly)")
     s.add_argument("--refresh", action="store_true", help="probe each account with a tiny session"); s.set_defaults(f=cmd_usage)
-    s = sp.add_parser("analyse", aliases=["analyze"], help="Analyst writes team docs (product, architecture, devops, security, status)")
+    s = sp.add_parser("analyse", aliases=["analyze"], help="Analyst writes team docs (pitch, product, architecture, devops, security, status)")
     s.add_argument("project", help="team key or 'all'"); s.add_argument("--kind", help="comma list, default all")
+    s.add_argument("--force", action="store_true", help="rewrite docs even when the repos have not changed")
     s.set_defaults(f=cmd_analyse)
     s = sp.add_parser("coach", help="Coach turns past mistakes into lessons for every role (runs before play automatically)")
     s.add_argument("project", help="team key or 'all'"); s.set_defaults(f=cmd_coach)
