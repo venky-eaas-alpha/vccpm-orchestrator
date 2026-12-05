@@ -1134,12 +1134,19 @@ def for_teams(a, fn):
 
 
 def cmd_play(a):
+    if a.task is not None and any(not str(x).strip() for x in (a.task if isinstance(a.task, list) else [a.task])):
+        sys.exit("--task was given but empty; pass a task id (or leave --task out to let the captain choose)")
     for_teams(a, play_team)
 
 
 def play_team(a, key):
     b = board()
     p = project(b, key)
+    for tid in (a.task or []):
+        with connect() as con:
+            row = con.execute("select project from tasks where id=?", (tid,)).fetchone()
+        if not row or row["project"] != key:
+            return say(f"✗ {key}: no task {tid} in this team — check `vccpm tasks {key}` (no session started)")
     ok, why = usage_guard(b, p["account"])
     if not ok:
         log_event(p["key"], None, "captain", None, "stalled", why)
@@ -2135,7 +2142,8 @@ def analyse_team(a, key):
     except (OSError, ValueError):
         last = {}
     if not getattr(a, "force", False):
-        same = [k for k in kinds if k != "status" and last.get(k) == fp and (lib / f"{k}.md").exists()]
+        # status and security also summarise the scorebook (tasks, findings), which changes without code changes
+        same = [k for k in kinds if k not in ("status", "security") and last.get(k) == fp and (lib / f"{k}.md").exists()]
         if same:
             say(f"📊 Analyst ({key}): repos unchanged since the last run — skipping {', '.join(same)} (--force to redo)")
         kinds = [k for k in kinds if k not in same]
@@ -2589,7 +2597,8 @@ def cmd_account_remove(a):
     if users or b["referee"]["account"] == a.name:
         sys.exit(f"account '{a.name}' is still used by: {', '.join(users) or 'the referee'}")
     txt = (HOME / "board.toml").read_text(encoding="utf-8")
-    new = re.sub(rf"\n\[accounts\.{re.escape(a.name)}\]\n(?:(?!\n\[)[^\n]*\n?)*", "\n", txt)
+    new = re.sub(rf"\n\[accounts\.{re.escape(a.name)}\]\n(?:(?!\n\[)[^\n]*\n?)*", "", txt)
+    new = new if new.endswith("\n") else new + "\n"
     if new == txt:
         sys.exit(f"account '{a.name}' not found in board.toml")
     (HOME / "board.toml").write_text(new, encoding="utf-8")
