@@ -6,6 +6,40 @@ only in the way stated, not yet in real use. If you try one of these, please ope
 
 _Last reviewed: 2026-12-05_
 
+## Known bugs and limitations
+- **The umpire is a rule checker, not a sandbox.** It inspects each command and file path before a tool runs
+  (commits, pushes, deploys, cloud CLIs, secret files, writes outside the workspace, uncapped test runs). An agent
+  could still get round a pattern, for example by writing a script that runs a forbidden command, or by calling git
+  or a cloud API from a language runtime. What actually protects you is the per-task workspace, nothing reaching
+  your repo without `vccpm approve`, and (on Codex) its sandbox. Don't leave credentials in the environment that
+  sessions should not use. Secret-file rules only fire for files that exist.
+- **Parallel work on one repo can go out of date.** A task that finishes against older code shows "Out of date" and
+  needs Refresh before approval. Clash-aware ordering reduces this but does not remove it.
+- **One automatic round each.** The Third Man's automatic fix round and the medium-finding round run at most once
+  per task, not once per Fix you request.
+- **Hygiene items pile up.** Each approved task with leftover low/minor notes adds its own P2 "Hygiene" TODO item.
+- **Renaming a TODO item makes a new task.** Task ids are hashes of the repo and the normalized title, so editing a
+  title in TODO.md creates a new task id; the old one stays in the scorebook.
+- **`vccpm play --plan-only` still runs a captain session** (it uses subscription usage), it only skips batting.
+- **Usage refresh costs a little.** For Claude accounts the Dugout runs a tiny probe session per account every
+  `refresh_minutes` to read the usage windows.
+- **The Third Man borrows the workspace.** To run the baseline checks it briefly resets the task workspace to the
+  original code and then restores the fielder's version. Nothing else in VCCPM reads the workspace at that moment;
+  build output that git ignores stays in place between the two runs.
+- **Umbrella tasks need a sub-repo.** If the captain plans an umbrella-repo task without one, the task is blocked at
+  workspace setup and has to be planned again.
+- **Long pitch reports are cut.** Each prompt gets at most about 4,000 characters of a repo's pitch report.
+- **One machine.** The scorebook is a local SQLite file; running VCCPM for the same teams on two machines at once is
+  not supported.
+
+### Fixed recently (2026-12-05)
+- `vccpm play --task ""` (an empty task id) planned every pending task; it is now refused.
+- `vccpm play --task <id>` with an unknown id started a captain session anyway; it now stops with a message.
+- `vccpm account remove` left an extra blank line in `board.toml`.
+- `vccpm analyse` could skip the security document when only the findings had changed; security and status are now
+  always refreshed.
+- The umpire missed cloud CLIs, ssh and sudo inside quoted commands such as `bash -lc 'aws …'`.
+
 ## Engines other than Claude Code
 
 ### Codex engine (`engine = "codex"`)
