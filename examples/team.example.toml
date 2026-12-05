@@ -1,0 +1,37 @@
+# VCCPM team — copy to ../teams/<key>.toml (git-ignored) and edit, or use:
+#   vccpm team add <key> --name "…" --account <account> --repo <path> …
+# Retire it later with `vccpm team remove <key>` (archived to teams/retired/).
+
+name    = "Example Team"
+account = "personal"        # an [accounts.<name>] entry in board.toml
+prefix  = "EX"              # task ids: EX-1a2b3c
+security_focus = """What Short Leg should look hardest at for this team, e.g. tenant isolation,
+authn/authz, secrets in repo or history, IaC misconfiguration, dependency vulnerabilities.
+"""
+
+# One [[repos]] block per repository. Fielders always start from your local checkout,
+# including uncommitted work. TODO.md in each repo is the backlog.
+
+[[repos]]
+key     = "app"
+path    = "~/code/example-app"
+mode    = "git"             # git worktree per task (seeded with your uncommitted changes)
+primary = true              # default repo for `vccpm add`
+
+[[repos]]
+key  = "platform"
+path = "~/code/example-platform"
+mode = "umbrella"           # a folder of several git repos; tasks name a sub-repo (--subrepo)
+
+[[repos]]
+key  = "deployer"
+path = "~/code/example-deployer"
+mode = "sandbox"            # not a git repo (or no worktrees wanted): rsync copy with a diff baseline
+
+[[repos]]
+key  = "vendor-repo"
+path = "~/code/vendor-repo"
+mode = "git"
+confirm_before_change = true   # fielders only propose; you confirm before anything is changed
+todo_writable         = false  # VCCPM never edits this repo's TODO.md
+backlog               = "linked" # no tasks imported; only tasks another repo's task needs (`vccpm add --for`)

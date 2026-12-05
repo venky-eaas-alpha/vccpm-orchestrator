@@ -1,0 +1,67 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  VCCPM — board of control (global settings + Claude accounts)
+#  Copy to ../board.toml (git-ignored) and edit: cp examples/board.example.toml board.toml
+#  Teams live in teams/<key>.toml — one file per team.
+#    add:     vccpm team add <key> --name … --account … --repo <path> …
+#    retire:  vccpm team remove <key>        (archived to teams/retired/)
+# ─────────────────────────────────────────────────────────────────────────────
+
+[vccpm]
+max_parallel_fielders = 2      # fielders batting at the same time per `play`
+max_fielders_total    = 2      # fielders batting at once across the whole Mac (all teams, play/go/Dugout); others queue
+fielder_timeout_min   = 45     # umpire retires a fielder (retired hurt) after this
+reviewer_timeout_min  = 20     # Short Leg / Third Umpire
+captain_timeout_min   = 10
+stall_minutes         = 30     # umpire flags in-progress tasks with no activity
+notify                = "macos"
+session_nice          = 10     # agent sessions (and their builds/tests) run at lower CPU priority
+check_retries         = 1      # Third Man: automatic fielder rounds when its change breaks a check
+check_timeout_min     = 10     # Third Man: time limit per check command
+approve_plan          = true   # captain's picks wait for your go (vccpm go / Dugout Start) before fielders bat
+
+# Optional per-role model override ("" = account default)
+[models]
+captain   = ""
+fielder   = ""
+shortleg  = ""
+umpire3   = ""
+referee   = ""
+coach     = ""      # Coach (learning loop); e.g. "sonnet"
+
+# ── Coach: the learning loop ─────────────────────────────────────────────────
+# Before each `play`, the Coach turns new evidence (Short Leg findings, umpire denials, your
+# rejections/feedback, retries, maidens, DRS verdicts, fielder-reported lessons) into lessons
+# that go into every captain brief, fielder prompt and Short Leg review. See library/<team>/lessons.md.
+[coach]
+auto          = true    # coach automatically before play when there is new evidence
+min_signals   = 3       # ...and at least this many new signals (`vccpm coach <team>` forces it)
+auto_activate = true    # false = new lessons wait for `vccpm lessons approve <id>`
+
+[referee]
+account = "personal"
+
+# ── Claude accounts (subscriptions) ──────────────────────────────────────────
+# Every account has its OWN profile dir (never ~/.claude) plus the email it must be signed in as;
+# Claude Code profile. Add one: `vccpm account add <name>`, then `vccpm login <name>`.
+
+[accounts.personal]
+config_dir = "~/.claude-accounts/personal"     # own profile: /login in everyday Claude Code can't switch it
+label      = "Personal subscription"
+email      = "you@example.com"                 # VCCPM refuses to run if this profile is signed in to anything else
+
+[accounts.work]
+config_dir = "~/.claude-accounts/work"
+label      = "Work subscription"
+email      = "you@work.example.com"
+
+# ── Usage limits (per Claude subscription) ───────────────────────────────────
+[usage]
+warn             = [0.8, 0.9]   # phone + Mac alert when a 5-hour or weekly window crosses these
+stop_at          = 0.95         # VCCPM starts no new sessions on that account above this
+probe_model      = "haiku"      # cheap model for usage refresh probes
+refresh_minutes  = 10           # Dugout probes each account this often, and within ~1 min after a window resets
+
+# ── Dugout phone app ─────────────────────────────────────────────────────────
+[dugout]
+vapid_sub = "mailto:dugout@vccpm.example.com"   # identifies the push sender to Apple/Google
+

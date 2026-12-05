@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>ai.vccpm.a2a</string>
+  <key>ProgramArguments</key><array><string>__VCCPM_HOME__/.venv/bin/python</string><string>__VCCPM_HOME__/a2a.py</string><string>serve</string></array>
+  <key>WorkingDirectory</key><string>__VCCPM_HOME__</string>
+  <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>__HOME__/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+  <key>StandardOutPath</key><string>__VCCPM_HOME__/a2a.log</string>
+  <key>StandardErrorPath</key><string>__VCCPM_HOME__/a2a.log</string>
+</dict></plist>

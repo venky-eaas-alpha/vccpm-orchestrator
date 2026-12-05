@@ -1,0 +1,2 @@
+# Python 3.11+ (tomllib). Claude Code CLI (`claude`) must be on PATH.
+pywebpush==2.5.0     # Dugout Web Push (optional: without it the phone app still works, minus push alerts)
