@@ -33,6 +33,11 @@ _Last reviewed: 2026-12-05_
   not supported.
 
 ### Fixed recently (2026-12-05)
+- The Third Man crashed on sandbox-mode repos (their workspace has no git commit to reset to), leaving the task
+  stuck at "batting" with nothing running.
+- Square Leg and Short Leg, reviewing in parallel, could collide on the workspace's git index (`index.lock`).
+  Git operations on a workspace now take turns, and a busy index lock is retried.
+- A "Ready for approval" notification was sent just before the medium-finding fix round started.
 - `vccpm play --task ""` (an empty task id) planned every pending task; it is now refused.
 - `vccpm play --task <id>` with an unknown id started a captain session anyway; it now stops with a message.
 - `vccpm account remove` left an extra blank line in `board.toml`.
@@ -75,8 +80,9 @@ Tested with the documented settings and a parser fed sample events. **Not yet ru
 - Session cost (`$/done` in `vccpm scorecard --quality`) is only reported by Claude Code.
 
 ## Quality pipeline
-Each part below was tested on throwaway repos and synthetic data. **None has been through a real fielder task
-yet**, so expect tuning after the first runs.
+Each part below was tested on throwaway repos and synthetic data, and the whole pipeline has run end to end on
+**one** real task so far (a Python repo in sandbox mode: Third Man with pytest, Square Leg and Short Leg in parallel,
+the medium-finding fix round). Expect tuning as more tasks run, especially on JavaScript / TypeScript repos.
 - **Third Man (automatic checks).** Command detection covers `package.json` scripts (typecheck, lint, test with
   jest / vitest / others), pytest with a repo `.venv`, and Go (`go vet`, `go test`). Java / Gradle / Maven, .NET,
   Rust and other stacks need explicit `[repos.checks]` commands. New failures are found by parsing jest, vitest,
@@ -84,7 +90,8 @@ yet**, so expect tuning after the first runs.
   test time for the first round of each task (results are cached for later rounds).
 - **Square Leg (quality review).** The prompt and verdict handling are new; how strict its "blocking" calls are in
   practice is unknown. Every unmet acceptance criterion counts as blocking.
-- **Medium-finding fix round** (`fix_mediums`). The code path has not been exercised end to end.
+- **Medium-finding fix round** (`fix_mediums`). Runs once per task: if the reviewers find new medium issues in the
+  fixed code, the task still comes to you with them open, for you to decide.
 - **Clash-aware ordering.** Depends on the captain's predicted `files`; tasks only wait for *running* tasks on the
   same files, not for finished tasks waiting for approval (those still need Refresh if they clash).
 - **Hygiene items** after approval and **incremental Analyst** runs (repo fingerprints: git HEAD and status, or
