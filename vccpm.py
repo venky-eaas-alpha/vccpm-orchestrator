@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""VCCPM — cricket-style agent orchestration over Claude Code.
+"""VCCPM — cricket-style orchestration of coding agents (Claude Code, OpenAI Codex, Gemini CLI).
 
   Referee      → `scorecard`  supervisor across all projects
   Captain      → `scout`, `play`  per-project owner, picks tasks, sets the field
   Fielders     → cover / slip / wicketkeeper / deep / gully  (do the work)
   Short Leg    → security reviewer, gates every task; critical = PR blocked
+  Square Leg   → code-quality reviewer; Third Man → automatic test/typecheck/lint checks
   Umpire       → hooks/umpire.py (laws of the game) + `umpire` (stalls, maidens)
   Third Umpire → `drs`  adjudicates disputed security findings
 
@@ -2351,11 +2352,27 @@ def cmd_account_add(a):
         sys.exit("account name: lowercase letters, digits, - or _")
     if name in b["accounts"]:
         sys.exit(f"account '{name}' already exists")
-    cd = a.config_dir or f"~/.claude-accounts/{name}"
+    eng = (getattr(a, "engine", None) or "claude").lower()
+    engines.engine_of({"engine": eng})                       # validates the name
+    provider = getattr(a, "provider", None)
+    if provider and eng != "codex":
+        sys.exit("--provider (ollama / lmstudio) needs --engine codex")
+    cd = a.config_dir or (f"~/.claude-accounts/{name}" if eng == "claude" else f"~/.vccpm-accounts/{name}")
+    if xp(cd) == xp(engines.DEFAULT_HOME[eng]):
+        sys.exit(f"give '{name}' its own profile dir, not {engines.DEFAULT_HOME[eng]}")
     xp(cd).mkdir(parents=True, exist_ok=True)
+    lines = [f"\n[accounts.{name}]"]
+    if eng != "claude":
+        lines.append(f"engine      = {_toml_str(eng)}")
+    lines += [f"config_dir  = {_toml_str(cd)}", f"label       = {_toml_str(a.label or name + ' account')}"]
+    for key, val in (("provider", provider), ("api_key_env", getattr(a, "api_key_env", None)),
+                     ("model", getattr(a, "model", None)), ("email", getattr(a, "email", None))):
+        if val:
+            lines.append(f"{key:<11} = {_toml_str(val)}")
     with open(HOME / "board.toml", "a", encoding="utf-8") as f:
-        f.write(f"\n[accounts.{name}]\nconfig_dir = {_toml_str(cd)}\nlabel      = {_toml_str(a.label or name + ' subscription')}\n")
-    say(f"✓ account '{name}' → {xp(cd)}\nNext: `vccpm login {name}` and run /login with that subscription.")
+        f.write("\n".join(lines) + "\n")
+    say(f"✓ account '{name}' ({eng}) → {xp(cd)}\nNext: `vccpm login {name}`, then `vccpm team account <team> {name}` "
+        f"or `vccpm team add … --account {name}`.")
 
 
 def cmd_account_remove(a):
@@ -2382,7 +2399,7 @@ def main():
     ap = argparse.ArgumentParser(prog="vccpm", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest="cmd", required=True)
     sp.add_parser("init", help="create profiles, scorebook and TODO.md files").set_defaults(f=cmd_init)
-    s = sp.add_parser("login", help="log a Claude account profile in");
+    s = sp.add_parser("login", help="sign an account's own profile in (any engine)");
     s.add_argument("account"); s.set_defaults(f=cmd_login)
     s = sp.add_parser("ping", help="check each project's account works"); s.add_argument("project", nargs="?"); s.set_defaults(f=cmd_ping)
     sp.add_parser("doctor", help="check setup").set_defaults(f=cmd_doctor)
@@ -2469,9 +2486,14 @@ def main():
     s.set_defaults(f=lambda a: (set_team_account(a.key, None if a.reset else a.account, "cli"),
                                 say(f"✓ {a.key} now runs on {project(board(), a.key)['account']}")))
     s = tm.add_parser("restore", help="bring a retired team back"); s.add_argument("key"); s.set_defaults(f=cmd_team_restore)
-    ac = sp.add_parser("account", help="add / remove / list Claude accounts").add_subparsers(dest="acmd", required=True)
+    ac = sp.add_parser("account", help="add / remove / list accounts (Claude, Codex, Gemini)").add_subparsers(dest="acmd", required=True)
     ac.add_parser("list").set_defaults(f=cmd_account_list)
-    s = ac.add_parser("add"); s.add_argument("name"); s.add_argument("--config-dir"); s.add_argument("--label")
+    s = ac.add_parser("add", help="add an account (any engine)"); s.add_argument("name"); s.add_argument("--config-dir")
+    s.add_argument("--label"); s.add_argument("--engine", choices=list(engines.BINARY), default="claude")
+    s.add_argument("--provider", choices=["ollama", "lmstudio"], help="codex only: local open models")
+    s.add_argument("--api-key-env", help="name of the env var holding the API key (the key itself is never stored)")
+    s.add_argument("--model", help="default model for this account")
+    s.add_argument("--email", help="claude only: the identity this profile must be signed in as")
     s.set_defaults(f=cmd_account_add)
     s = ac.add_parser("remove"); s.add_argument("name"); s.set_defaults(f=cmd_account_remove)
     a = ap.parse_args()

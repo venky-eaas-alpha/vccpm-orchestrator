@@ -25,7 +25,7 @@ _glock = threading.Lock()
 TEMPLATE = """# TODO — {name}
 
 Pending work for **{name}** ({project}). Maintained by you and by VCCPM
-(cricket-style Claude Code agent orchestration).
+(cricket-style coding-agent orchestration).
 
 ## How to use this doc
 
