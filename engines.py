@@ -4,7 +4,8 @@ Every engine must support a blocking pre-tool hook, because the umpire (hooks/um
 its laws (no commits/pushes/deploys, no secrets, writes only inside the crease, capped test workers, …).
 
     engine  CLI                        models                                        hook used by the umpire
-    claude  Claude Code (`claude -p`)  Claude (subscription or API key)              PreToolUse (settings JSON)
+    claude  Claude Code (`claude -p`)  Claude: subscription sign-in, or an Anthropic  PreToolUse (settings JSON)
+                                        API key (api_key_env → ANTHROPIC_API_KEY)
     codex   OpenAI Codex (`codex exec`) OpenAI (ChatGPT sign-in or API key); local    PreToolUse (inline -c config)
                                         open models via Ollama / LM Studio (--oss);
                                         other providers via Codex model_provider config
@@ -38,7 +39,7 @@ from pathlib import Path
 
 DEFAULT_HOME = {"claude": "~/.claude", "codex": "~/.codex", "gemini": "~"}
 BINARY = {"claude": "claude", "codex": "codex", "gemini": "gemini"}
-KEY_ENV = {"codex": "CODEX_API_KEY", "gemini": "GEMINI_API_KEY"}     # where an account's api_key_env value goes
+KEY_ENV = {"claude": "ANTHROPIC_API_KEY", "codex": "CODEX_API_KEY", "gemini": "GEMINI_API_KEY"}  # where api_key_env goes
 
 
 def engine_of(acc: dict) -> str:

@@ -75,7 +75,13 @@ Tested with the documented settings and a parser fed sample events. **Not yet ru
   zero if they differ.
 - Sign-in with a Google account needs one interactive `gemini` run with the account's `GEMINI_CLI_HOME`.
 
-### Features that work with Claude accounts only
+### Claude with an Anthropic API key
+Built and unit-tested (key passed only to its own account, stray keys removed from every other account, missing key
+refused, daily cap holds at 100% with an alert at 80%). **Not yet run with a real API key.** The daily cap counts
+the cost Claude Code reports at the end of each session, so a single long session can overshoot it; keep a spend
+limit on the Anthropic Console side as well.
+
+### Features that work with Claude subscription accounts only
 - Subscription usage windows (5-hour / weekly), the 80/90% alerts, the hold at `stop_at` and auto-resume after a
   reset come from Claude Code's rate-limit events. Codex and Gemini accounts are never held for usage.
 - Pinned sign-in identity (`email` on an account) is checked for Claude accounts only.
