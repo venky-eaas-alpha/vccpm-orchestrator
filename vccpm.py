@@ -137,13 +137,18 @@ def account_env(b, account, extra=None):
                  "so manual logins can't switch it")
     home.mkdir(parents=True, exist_ok=True)
     env[{"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME", "gemini": "GEMINI_CLI_HOME"}[eng]] = str(home)
-    if eng != "claude" and acc.get("api_key_env"):
+    if acc.get("api_key_env"):
         val = os.environ.get(acc["api_key_env"])
         if not val:
             sys.exit(f"account '{account}': ${acc['api_key_env']} is not set")
         env[engines.KEY_ENV[eng]] = val
     env.update(extra or {})
     return env
+
+
+def api_key_account(acc):
+    """A Claude account billed through an Anthropic API key (pay as you go) rather than a subscription sign-in."""
+    return engines.engine_of(acc) == "claude" and bool(acc.get("api_key_env"))
 
 
 def acc_home(name, acc):
@@ -1072,6 +1077,10 @@ def cmd_login(a):
     if acc not in b["accounts"]:
         sys.exit(f"unknown account '{acc}'")
     eng = engines.engine_of(b["accounts"][acc])
+    if api_key_account(b["accounts"][acc]):
+        var = b["accounts"][acc]["api_key_env"]
+        return say(f"'{acc}' uses the Anthropic API key in ${var} (passed to Claude Code as ANTHROPIC_API_KEY); "
+                   f"no sign-in needed. ${var} is {'set' if os.environ.get(var) else 'NOT set in this shell'}.")
     if eng != "claude":
         home = acc_home(acc, b["accounts"][acc])
         home.mkdir(parents=True, exist_ok=True)
@@ -1995,7 +2004,8 @@ def team_hold_alert(p, why):
 
 def account_identity(b, account, max_age=600):
     """(ok, signed_in_email) — cached; ok=False when the profile is logged out or signed in to the wrong account."""
-    if engines.engine_of(b["accounts"].get(account) or {}) != "claude":
+    acc_cfg = b["accounts"].get(account) or {}
+    if engines.engine_of(acc_cfg) != "claude" or api_key_account(acc_cfg):
         return True, ""                      # identity pinning is a Claude-subscription check
     want = (b["accounts"].get(account) or {}).get("email", "").lower()
     with connect() as con:
@@ -2030,8 +2040,29 @@ def verify_login(b, account):
     return ok, email
 
 
+def spent_today(account):
+    """Session cost recorded for an account since local midnight (Claude Code reports it; others record none)."""
+    start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    with connect() as con:
+        r = con.execute("select coalesce(sum(cost_usd), 0) c from overs where account=? and started>=?",
+                        (account, start.isoformat(timespec="seconds"))).fetchone()
+    return float(r["c"] or 0)
+
+
 def usage_guard(b, account):
     cfg = usage_cfg(b)
+    cap = (b["accounts"].get(account) or {}).get("max_daily_usd")
+    if cap:
+        spent = spent_today(account)
+        if spent >= float(cap):
+            why = f"{account} spent ${spent:.2f} today (cap max_daily_usd = ${float(cap):.2f})"
+            if _alert_once(f"budget|{account}|{datetime.now():%Y%m%d}"):
+                notify("💸 Daily spend cap reached", f"{why}. New sessions on this account are on hold until tomorrow, "
+                       f"or raise max_daily_usd in board.toml.", mobile=True, kind="usage", body=f"{account}: daily cap reached")
+            return False, why
+        if spent >= 0.8 * float(cap) and _alert_once(f"budget80|{account}|{datetime.now():%Y%m%d}"):
+            notify("Spend at 80% of today's cap", f"{account}: ${spent:.2f} of ${float(cap):.2f}", mobile=True, kind="usage",
+                   body=f"{account}: 80% of daily cap")
     ok, email = account_identity(b, account, max_age=60)
     if not ok:
         want = (b["accounts"].get(account) or {}).get("email", "")
@@ -2055,8 +2086,9 @@ def usage_guard(b, account):
 
 def probe_account(b, account):
     """Tiny session (cheap model) to refresh an account's usage windows (Claude subscriptions only)."""
-    if engines.engine_of(b["accounts"].get(account) or {}) != "claude":
-        return None
+    acc_cfg = b["accounts"].get(account) or {}
+    if engines.engine_of(acc_cfg) != "claude" or api_key_account(acc_cfg):
+        return None                          # API-key accounts have no usage windows; a probe would only cost money
     cmd = ["claude", "-p", "Reply with OK", "--output-format", "stream-json", "--verbose",
            "--model", usage_cfg(b)["probe_model"], "--disallowedTools", "Bash", "Edit", "Write", "Read"]
     try:
@@ -2614,6 +2646,8 @@ def cmd_account_add(a):
         sys.exit(f"account '{name}' already exists")
     eng = (getattr(a, "engine", None) or "claude").lower()
     engines.engine_of({"engine": eng})                       # validates the name
+    if getattr(a, "email", None) and getattr(a, "api_key_env", None):
+        sys.exit("--email pins a subscription sign-in; an --api-key-env account has none")
     provider = getattr(a, "provider", None)
     if provider and eng != "codex":
         sys.exit("--provider (ollama / lmstudio) needs --engine codex")
@@ -2626,6 +2660,7 @@ def cmd_account_add(a):
         lines.append(f"engine      = {_toml_str(eng)}")
     lines += [f"config_dir  = {_toml_str(cd)}", f"label       = {_toml_str(a.label or name + ' account')}"]
     for key, val in (("provider", provider), ("api_key_env", getattr(a, "api_key_env", None)),
+                     ("max_daily_usd", getattr(a, "max_daily_usd", None)),
                      ("model", getattr(a, "model", None)), ("email", getattr(a, "email", None))):
         if val:
             lines.append(f"{key:<11} = {_toml_str(val)}")
@@ -2755,7 +2790,9 @@ def main():
     s = ac.add_parser("add", help="add an account (any engine)"); s.add_argument("name"); s.add_argument("--config-dir")
     s.add_argument("--label"); s.add_argument("--engine", choices=list(engines.BINARY), default="claude")
     s.add_argument("--provider", choices=["ollama", "lmstudio"], help="codex only: local open models")
-    s.add_argument("--api-key-env", help="name of the env var holding the API key (the key itself is never stored)")
+    s.add_argument("--api-key-env", help="name of the env var holding the API key, any engine (the key itself is never stored); "
+                                         "for claude: pay-as-you-go through Claude Code instead of a subscription")
+    s.add_argument("--max-daily-usd", type=float, help="hold the account's new sessions once today's recorded cost reaches this")
     s.add_argument("--model", help="default model for this account")
     s.add_argument("--email", help="claude only: the identity this profile must be signed in as")
     s.set_defaults(f=cmd_account_add)

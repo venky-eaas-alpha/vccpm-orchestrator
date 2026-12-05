@@ -341,6 +341,8 @@ def start_login(name, label=None, email=None, open_browser=False):
             (vccpm.HOME / "board.toml").write_text(txt, encoding="utf-8")
             b = vccpm.board()
     email = email or (b["accounts"][name].get("email") or None)
+    if vccpm.api_key_account(b["accounts"][name]):
+        raise ValueError(f"'{name}' uses an Anthropic API key (${b['accounts'][name]['api_key_env']}): no sign-in needed")
     if vccpm.engines.engine_of(b["accounts"][name]) != "claude":
         raise ValueError(f"'{name}' is a {vccpm.engines.engine_of(b['accounts'][name])} account — sign it in on the Mac "
                          f"with `vccpm login {name}`")

@@ -28,7 +28,7 @@ one team, Codex for another, and a local model for docs work.
 
 | engine | CLI to install | Models | Sign-in |
 |---|---|---|---|
-| `claude` (default) | [Claude Code](https://code.claude.com) | Claude | `vccpm login <account>` (subscription), or an API key |
+| `claude` (default) | [Claude Code](https://code.claude.com) | Claude | `vccpm login <account>` (Pro/Max subscription), or an Anthropic API key, pay as you go (see below) |
 | `codex` | [OpenAI Codex CLI](https://developers.openai.com/codex) (`npm i -g @openai/codex`) | OpenAI; other providers through Codex `model_provider` config | `vccpm login <account>` (ChatGPT) or `api_key_env = "OPENAI_API_KEY"` |
 | `codex` + `provider = "ollama"` / `"lmstudio"` | Codex CLI + [Ollama](https://ollama.com) or LM Studio | local open models (gpt-oss, Qwen, Llama, …) | none, runs on your machine |
 | `gemini` | [Gemini CLI](https://geminicli.com) (`npm i -g @google/gemini-cli`) | Google Gemini | Google sign-in once (`vccpm login <account>` prints how) or `api_key_env = "GEMINI_API_KEY"` |
@@ -50,6 +50,51 @@ engine     = "gemini"
 config_dir = "~/.vccpm-accounts/google"    # GEMINI_CLI_HOME
 ```
 
+### Claude with an Anthropic API key (pay as you go)
+
+Instead of a Claude subscription, a Claude account can bill an **Anthropic API key**: same Claude Code harness,
+same umpire and reviews, charged per token to your Anthropic Console organisation.
+
+1. **Create a key** in the [Anthropic Console](https://console.anthropic.com) → API keys (a dedicated key for VCCPM,
+   ideally in its own workspace, so you can see and limit its spend). Set a monthly spend limit there too.
+2. **Put the key in your environment, not in a file VCCPM reads.** Pick a variable name for this account:
+   ```bash
+   # macOS: keep it in the Keychain and export it from your shell profile (~/.zshrc)
+   security add-generic-password -a "$USER" -s vccpm-anthropic -w      # paste the key when asked
+   export VCCPM_ANTHROPIC_KEY="$(security find-generic-password -a "$USER" -s vccpm-anthropic -w)"
+   # Linux / WSL: a secret manager, or a 0600 file sourced from your profile
+   export VCCPM_ANTHROPIC_KEY="sk-ant-..."
+   ```
+   For the Dugout service (launchd / systemd), the variable must be in that service's environment too: add it to
+   the service definition, or start the Dugout from a shell that has it (`vccpm serve`).
+3. **Add the account** and give it a daily cap:
+   ```bash
+   vccpm account add anthropic-api --api-key-env VCCPM_ANTHROPIC_KEY --max-daily-usd 25 \
+     --label "Anthropic API (pay as you go)"
+   vccpm team account <team> anthropic-api       # or: vccpm team add … --account anthropic-api
+   vccpm login anthropic-api                     # no sign-in needed; confirms the variable is set
+   vccpm ping <team>                             # one tiny session to check the key works
+   ```
+   which writes, in `board.toml`:
+   ```toml
+   [accounts.anthropic-api]
+   config_dir    = "~/.claude-accounts/anthropic-api"   # its own Claude Code profile (settings, history)
+   api_key_env   = "VCCPM_ANTHROPIC_KEY"                # the variable's NAME; the key is never stored
+   max_daily_usd = 25.0                                 # new sessions hold once today's cost reaches this
+   ```
+
+How it behaves:
+- VCCPM passes the key to that account's Claude Code sessions only, as `ANTHROPIC_API_KEY`. Every other account
+  has any `ANTHROPIC_*` variable removed from its environment, so a key exported in your shell can never bill a
+  subscription team by accident (and vice versa).
+- If the variable is missing, the session is refused with a message instead of falling back to another login.
+- Spend: Claude Code reports each session's cost; VCCPM adds it up per account per day. At 80% of `max_daily_usd`
+  you get a phone + Mac alert; at 100% new sessions on that account are held until tomorrow (raise the cap to
+  continue). `vccpm scorecard --quality` shows cost per approved task.
+- Subscription-only features don't apply: no 5-hour / weekly usage windows, no usage probes (they would cost
+  money), no pinned sign-in email, no Dugout sign-in popup.
+- Set the model per role if you want cheaper runs, e.g. in `board.toml` `[models] analyst = "claude-sonnet-5-5"`.
+
 How the laws are enforced per engine: every engine above supports a **blocking pre-tool hook**, and VCCPM installs
 its umpire there for each session: Claude `PreToolUse` (session settings), Codex `PreToolUse` (inline `-c` config),
 Gemini `BeforeTool` (a per-session system settings file, which outranks user and repo settings). Codex also runs
@@ -58,7 +103,8 @@ supported, because VCCPM won't run an agent it can't referee.
 
 Differences to know:
 - Subscription usage windows (the 80/90% alerts and the hold at `stop_at`) and pinned sign-in identity are read
-  from Claude Code only. Codex and Gemini sessions still record tokens per session.
+  from Claude Code subscription accounts only. Codex and Gemini sessions still record tokens per session; any
+  account can have a `max_daily_usd` cap, which counts the cost Claude Code reports.
 - The Dugout's remote sign-in popup is for Claude accounts; sign other engines in on the machine.
 - Role prompts are prepended to the task prompt for Codex and Gemini (Claude gets them as an appended system prompt).
 
@@ -279,7 +325,7 @@ Around it:
 | Area | Command | What it does |
 |---|---|---|
 | Setup | `vccpm init` | create profile dirs, the scorebook and missing TODO.md files |
-| | `vccpm account add <name> [--engine claude\|codex\|gemini] [--provider ollama\|lmstudio] [--api-key-env VAR] [--model M]` | add an account; `account list` / `account remove` |
+| | `vccpm account add <name> [--engine claude\|codex\|gemini] [--provider ollama\|lmstudio] [--api-key-env VAR] [--max-daily-usd N] [--model M]` | add an account (`--api-key-env` on a Claude account = pay-as-you-go API key); `account list` / `account remove` |
 | | `vccpm login <account>` | sign the account's own profile in |
 | | `vccpm doctor` · `vccpm ping [team]` · `vccpm usage [--refresh]` | check setup · one tiny session per team · subscription usage (Claude) |
 | Teams | `vccpm team add/remove/restore/list/account` | manage teams (see above) |

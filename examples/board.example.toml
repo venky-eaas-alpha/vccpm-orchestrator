@@ -58,6 +58,12 @@ config_dir = "~/.claude-accounts/work"
 label      = "Work subscription"
 email      = "you@work.example.com"
 
+# Claude billed to an Anthropic API key instead of a subscription (README → "Claude with an Anthropic API key").
+# [accounts.anthropic-api]
+# config_dir    = "~/.claude-accounts/anthropic-api"
+# api_key_env   = "VCCPM_ANTHROPIC_KEY"     # the variable's name; export the key in your environment
+# max_daily_usd = 25.0                      # hold new sessions once today's cost reaches this
+
 # Other engines (see README → Engines). Keys are read from your environment, never stored here.
 # [accounts.openai]
 # engine      = "codex"                       # OpenAI Codex CLI
