@@ -29,6 +29,9 @@ _Last reviewed: 2026-12-05_
 - **Umbrella tasks need a sub-repo.** If the captain plans an umbrella-repo task without one, the task is blocked at
   workspace setup and has to be planned again.
 - **Long pitch reports are cut.** Each prompt gets at most about 4,000 characters of a repo's pitch report.
+- **Restart the Dugout after updating VCCPM.** Approvals, Fix and Refresh started from the phone run inside the
+  Dugout server process, which keeps the code it started with until restarted (`vccpm serve --install` again, or
+  `launchctl kickstart -k gui/$(id -u)/ai.vccpm.dugout` on macOS). Check that no task is batting before restarting.
 - **One machine.** The scorebook is a local SQLite file; running VCCPM for the same teams on two machines at once is
   not supported.
 
