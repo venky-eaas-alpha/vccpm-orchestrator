@@ -497,7 +497,7 @@ def act(tid, body, device):
     if action == "drs":
         def drs_all():
             for f in vccpm.open_findings(tid):
-                if f["severity"] in ("critical", "high"):
+                if f["severity"] in ("critical", "high", "blocking"):
                     class A:
                         finding = f["id"]
                         reason = body.get("reason")
