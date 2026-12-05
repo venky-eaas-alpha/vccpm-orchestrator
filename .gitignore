@@ -4,6 +4,7 @@
 !/.gitignore
 !/README.md
 !/LICENSE
+!/NOTICE
 !/CONTRIBUTING.md
 !/.github/
 !/requirements.txt
@@ -16,6 +17,7 @@
 !/a2a.py
 !/stack.py
 !/checks.py
+!/engines.py
 !/bin/
 !/hooks/
 !/roles/

@@ -27,6 +27,7 @@ HOME = Path(__file__).resolve().parent
 sys.path.insert(0, str(HOME))
 import todo  # noqa: E402
 import checks  # noqa: E402
+import engines  # noqa: E402
 sys.path.insert(0, str(HOME / "hooks"))
 from umpire import sensitive  # noqa: E402
 from scorebook import connect, log_event, now  # noqa: E402
@@ -124,12 +125,30 @@ def account_env(b, account, extra=None):
                 "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
                 "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_API_KEY_HELPER_TTL_MS"):
             env.pop(k)
-    cd = b["accounts"][account].get("config_dir") or f"~/.claude-accounts/{account}"
-    if xp(cd) == (Path.home() / ".claude").resolve():
-        sys.exit(f"account '{account}' points at ~/.claude — give it its own profile so manual logins can't switch it")
-    env["CLAUDE_CONFIG_DIR"] = str(xp(cd))
+    acc = b["accounts"][account]
+    eng = engines.engine_of(acc)
+    for k in ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_HOME", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_CLI_HOME",
+              "GOOGLE_GENAI_USE_VERTEXAI", "GEMINI_CLI_SYSTEM_SETTINGS_PATH"):
+        env.pop(k, None)                     # only the account's own credentials reach its sessions
+    home = acc_home(account, acc)
+    if home == xp(engines.DEFAULT_HOME[eng]):
+        sys.exit(f"account '{account}' points at {engines.DEFAULT_HOME[eng]} — give it its own profile "
+                 "so manual logins can't switch it")
+    home.mkdir(parents=True, exist_ok=True)
+    env[{"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME", "gemini": "GEMINI_CLI_HOME"}[eng]] = str(home)
+    if eng != "claude" and acc.get("api_key_env"):
+        val = os.environ.get(acc["api_key_env"])
+        if not val:
+            sys.exit(f"account '{account}': ${acc['api_key_env']} is not set")
+        env[engines.KEY_ENV[eng]] = val
     env.update(extra or {})
     return env
+
+
+def acc_home(name, acc):
+    eng = engines.engine_of(acc)
+    default = f"~/.claude-accounts/{name}" if eng == "claude" else f"~/.vccpm-accounts/{name}"
+    return xp(acc.get("config_dir") or default)
 
 
 def notify(title, msg, project_key=None, task_id=None, mobile=False, kind="info", body=None):
@@ -146,7 +165,10 @@ def notify(title, msg, project_key=None, task_id=None, mobile=False, kind="info"
     with open(HOME / "notifications.log", "a") as f:
         f.write(f"{now()}  {title}: {msg}\n")
     say(f"🔔 {title}: {msg}")
-    if board()["vccpm"].get("notify") == "macos" and shutil.which("osascript"):
+    how = board()["vccpm"].get("notify")
+    if how == "linux" and shutil.which("notify-send"):
+        subprocess.run(["notify-send", f"VCCPM · {title}", msg], capture_output=True)
+    if how == "macos" and shutil.which("osascript"):
         esc = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')  # noqa: E731
         subprocess.run(["osascript", "-e",
                         f'display notification "{esc(msg)}" with title "VCCPM" subtitle "{esc(title)}" sound name "Glass"'],
@@ -245,11 +267,7 @@ def run_claude(b, p, role, prompt, cwd, system_file, task_id=None, **kw):
 
 def _run_claude(b, p, role, prompt, cwd, system_file, task_id=None, allowed=None, denied=None,
                 add_dirs=(), scope="", write_only="", readonly=False, timeout_min=30, model_role=None):
-    hook = f'"{sys.executable}" "{HOME / "hooks" / "umpire.py"}"'
-    hooks = {ev: [{"matcher": "*", "hooks": [{"type": "command", "command": f"{hook} {ev}", "timeout": 30}]}]
-             for ev in ("PreToolUse", "PostToolUse")}
-    hooks.update({ev: [{"hooks": [{"type": "command", "command": f"{hook} {ev}", "timeout": 30}]}]
-                  for ev in ("Stop", "SubagentStop")})
+    """One agent session on the team's account, through that account's engine (Claude Code, Codex or Gemini CLI)."""
     account = p["account"] if p else b["referee"]["account"]
     pkey = p["key"] if p else "series"
     if role not in ("ping", "probe"):
@@ -259,43 +277,43 @@ def _run_claude(b, p, role, prompt, cwd, system_file, task_id=None, allowed=None
             if p:
                 team_hold_alert(p, why)
             return None, {"outcome": "stalled", "reason": why}
-    cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose",
-           "--append-system-prompt-file", str(system_file),
-           "--settings", json.dumps({"hooks": hooks}),
-           "--permission-mode", "default" if readonly else "acceptEdits"]
-    if allowed:
-        cmd += ["--allowedTools", *allowed]
-    if denied:
-        cmd += ["--disallowedTools", *denied]
-    for d in add_dirs:
-        cmd += ["--add-dir", str(d)]
-    model = (b.get("models") or {}).get(model_role or role, "")
-    if model:
-        cmd += ["--model", model]
-    env = account_env(b, account, {
-        "VCCPM_PROJECT": p["key"] if p else "series", "VCCPM_TASK": task_id or "",
-        "VCCPM_ROLE": role, "VCCPM_SCOPE": str(scope), "VCCPM_WRITE_ONLY": write_only,
-        "VCCPM_READONLY": "1" if readonly else "0"})
+    acc = b["accounts"][account]
+    eng = engines.engine_of(acc)
+    vccpm_env = {"VCCPM_PROJECT": p["key"] if p else "series", "VCCPM_TASK": task_id or "",
+                 "VCCPM_ROLE": role, "VCCPM_SCOPE": str(scope), "VCCPM_WRITE_ONLY": write_only,
+                 "VCCPM_READONLY": "1" if readonly else "0"}
+    cmd, eng_env, temps = engines.build(
+        eng, prompt=prompt, system_file=system_file, cwd=cwd, acc=acc,
+        model=engines.model_for(b, acc, role, model_role), allowed=allowed, denied=denied, add_dirs=add_dirs,
+        readonly=readonly, python=sys.executable, umpire=HOME / "hooks" / "umpire.py", vccpm_env=vccpm_env)
+    env = account_env(b, account, {**vccpm_env, **eng_env})
     niceness = int((b.get("vccpm") or {}).get("session_nice", 10))   # keep the Mac responsive while agents build/test
     if niceness and shutil.which("nice"):
         cmd = ["nice", "-n", str(niceness), *cmd]
     started = now()
-    log_event(pkey, task_id, role, None, "over_start", f"{cwd} · account={account}")
+    log_event(pkey, task_id, role, None, "over_start", f"{cwd} · account={account} · engine={eng}")
     try:
         r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout_min * 60)
         out = r.stdout
+    except FileNotFoundError:
+        engines.cleanup(temps)
+        log_event(pkey, task_id, role, None, "error", f"{engines.BINARY[eng]} CLI not installed")
+        say(f"  ✗ {role}: the {engines.BINARY[eng]} CLI is not installed (account {account}, engine {eng})")
+        return None, {"outcome": "error"}
     except subprocess.TimeoutExpired:
+        engines.cleanup(temps)
         log_event(pkey, task_id, role, None, "retired_hurt", f"timed out after {timeout_min}m")
         with connect() as con:
             con.execute("insert into overs(project,task_id,role,started,ended,outcome) values(?,?,?,?,?,?)",
                         (pkey, task_id, role, started, now(), "timeout"))
         return None, {"outcome": "timeout"}
-    res, rate = parse_stream(out)
-    if rate:
-        record_usage(b, account, rate)
-    if res is None:
+    engines.cleanup(temps)
+    res = engines.parse(eng, out)
+    if res.get("rate"):
+        record_usage(b, account, res["rate"])
+    if res.get("result") is None:
         res = {"is_error": True, "result": (out or r.stderr)[-1500:]}
-    if res.get("is_error") and re.search(r"usage limit|rate limit|limit reached|out of extra usage",
+    if res.get("is_error") and re.search(r"usage limit|rate limit|limit reached|out of extra usage|quota",
                                          str(res.get("result", "")), re.I):
         stall_alert(account, "limit", 1.0, None, str(res.get("result"))[:160])
     usage = res.get("usage") or {}
@@ -303,10 +321,8 @@ def _run_claude(b, p, role, prompt, cwd, system_file, task_id=None, allowed=None
     with connect() as con:
         con.execute("insert into overs(project,task_id,role,session_id,started,ended,duration_ms,turns,cost_usd,"
                     "input_tokens,output_tokens,outcome,account) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (pkey, task_id, role, res.get("session_id"), started, now(), res.get("duration_ms"),
-                     res.get("num_turns"), res.get("total_cost_usd"),
-                     (usage.get("input_tokens") or 0) + (usage.get("cache_read_input_tokens") or 0)
-                     + (usage.get("cache_creation_input_tokens") or 0),
+                    (pkey, task_id, role, res.get("session_id"), started, now(), res.get("ms"),
+                     res.get("turns"), res.get("cost"), usage.get("input_tokens") or 0,
                      usage.get("output_tokens"), outcome, account))
     if outcome == "error":
         log_event(pkey, task_id, role, res.get("session_id"), "error", str(res.get("result"))[:500])
@@ -958,6 +974,19 @@ def cmd_login(a):
         acc = b["projects"][acc]["account"]
     if acc not in b["accounts"]:
         sys.exit(f"unknown account '{acc}'")
+    eng = engines.engine_of(b["accounts"][acc])
+    if eng != "claude":
+        home = acc_home(acc, b["accounts"][acc])
+        home.mkdir(parents=True, exist_ok=True)
+        hints = engines.login_hint(eng, acc, b["accounts"][acc], str(home))
+        if eng == "codex" and hints and hints[0].startswith("CODEX_HOME="):
+            say(f"Signing in the '{acc}' Codex profile ({home}) — a browser opens.")
+            env = account_env(b, acc)
+            subprocess.run(["codex", "login"], env=env)
+        else:
+            for h in hints:
+                say(h)
+        return
     env = account_env(b, acc)
     want = b["accounts"][acc].get("email")
     say(f"Signing in the '{acc}' profile ({env['CLAUDE_CONFIG_DIR']})" + (f" as {want}" if want else "") + " — a browser opens.")
@@ -982,9 +1011,12 @@ def cmd_doctor(a):
     b = board()
     say("Accounts:")
     for name, acc in b["accounts"].items():
-        d = xp(acc["config_dir"]) if acc.get("config_dir") else Path.home() / ".claude"
-        say(f"  {name:<12} {d}  {'exists' if d.exists() else 'MISSING — run vccpm init'}")
-    say("Tools: " + ", ".join(f"{t}{'✓' if shutil.which(t) else '✗'}" for t in ["claude", "git", "rsync", "gh"]))
+        d = acc_home(name, acc)
+        eng = engines.engine_of(acc)
+        say(f"  {name:<12} engine={eng:<7} {d}  {'exists' if d.exists() else 'MISSING — run vccpm init'}"
+            + (f"  ({engines.BINARY[eng]} CLI MISSING)" if not shutil.which(engines.BINARY[eng]) else ""))
+    used = sorted({engines.BINARY[engines.engine_of(acc)] for acc in b["accounts"].values()})
+    say("Tools: " + ", ".join(f"{t}{'✓' if shutil.which(t) else '✗'}" for t in [*used, "git", "rsync", "gh"]))
     sc = installed_scanners()
     say(f"Security scanners: {', '.join(sc) or 'none'}  (missing: {', '.join(s for s in SCANNERS if s not in sc)})")
     for key in b["projects"]:
@@ -1794,6 +1826,8 @@ def team_hold_alert(p, why):
 
 def account_identity(b, account, max_age=600):
     """(ok, signed_in_email) — cached; ok=False when the profile is logged out or signed in to the wrong account."""
+    if engines.engine_of(b["accounts"].get(account) or {}) != "claude":
+        return True, ""                      # identity pinning is a Claude-subscription check
     want = (b["accounts"].get(account) or {}).get("email", "").lower()
     with connect() as con:
         con.execute("create table if not exists identity(account text primary key, email text, logged_in int, checked_at real)")
@@ -1851,7 +1885,9 @@ def usage_guard(b, account):
 
 
 def probe_account(b, account):
-    """Tiny session (cheap model) to refresh an account's usage windows."""
+    """Tiny session (cheap model) to refresh an account's usage windows (Claude subscriptions only)."""
+    if engines.engine_of(b["accounts"].get(account) or {}) != "claude":
+        return None
     cmd = ["claude", "-p", "Reply with OK", "--output-format", "stream-json", "--verbose",
            "--model", usage_cfg(b)["probe_model"], "--disallowedTools", "Bash", "Edit", "Write", "Read"]
     try:
@@ -2065,6 +2101,32 @@ def tailscale_url():
 
 
 def cmd_serve(a):
+    if a.install and sys.platform.startswith("linux"):
+        unit = Path.home() / ".config/systemd/user/vccpm-dugout.service"
+        unit.parent.mkdir(parents=True, exist_ok=True)
+        unit.write_text(f"""[Unit]
+Description=VCCPM Dugout
+After=network-online.target
+
+[Service]
+WorkingDirectory={HOME}
+ExecStart={sys.executable} {HOME / 'vccpm.py'} serve
+Restart=on-failure
+KillMode=process
+LimitNOFILE=8192
+Environment=PATH={os.environ.get('PATH', '/usr/local/bin:/usr/bin:/bin')}
+
+[Install]
+WantedBy=default.target
+""")
+        r = subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True, text=True)
+        if r.returncode == 0:
+            r = subprocess.run(["systemctl", "--user", "enable", "--now", "vccpm-dugout.service"], capture_output=True, text=True)
+        return say(f"{'✓' if r.returncode == 0 else '✗'} Dugout installed as a systemd user service ({unit}) {r.stderr.strip()}"
+                   + ("\n  To keep it running after logout: loginctl enable-linger $USER" if r.returncode == 0 else ""))
+    if a.install and sys.platform != "darwin":
+        return say("`serve --install` supports macOS (launchd) and Linux (systemd --user). Elsewhere run `vccpm serve` "
+                   "under your own service manager.")
     if a.install:
         plist = Path.home() / "Library/LaunchAgents/ai.vccpm.dugout.plist"
         py = HOME / ".venv/bin/python"
