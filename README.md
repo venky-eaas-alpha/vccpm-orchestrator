@@ -177,9 +177,58 @@ vccpm analyse all                       # refresh the team libraries in library/
 vccpm lessons list <team>               # what the Coach has learned (library/<team>/lessons.md)
 vccpm feedback <task> "…"               # teach the Coach (good or bad); --lesson to apply it now
 vccpm lessons add <team|*> "…" --role fielder   # your own rule, ranked first
-vccpm serve --install && vccpm pair     # Dugout phone app (via Tailscale)
+vccpm serve --install && vccpm pair     # Dugout phone app (see "Dugout" below for Tailscale)
 ```
 Config: `board.toml` (globals, accounts, usage, dugout) and `teams/<key>.toml` (one per team).
+
+## Dugout: the phone app (via Tailscale)
+
+The Dugout is a private, installable web app (iPhone and Android, no app store) for following play and acting on
+it: live score, approvals, Start / Fix / Reject / DRS, the backlog, documents, usage alerts and voice. It runs on the
+machine that runs VCCPM and listens on `127.0.0.1:8787` only. Your phone reaches it through **Tailscale**, a private
+network between your own devices, so it is never on the public internet.
+
+1. **Tailscale on both devices.** Install it on the VCCPM machine ([tailscale.com/download](https://tailscale.com/download))
+   and on the phone (App Store / Google Play), and sign in to the **same** account (the free personal plan is enough).
+   On the phone, keep the Tailscale VPN switched on.
+2. **Turn on HTTPS for your tailnet, once.** Tailscale admin console → **DNS**: enable **MagicDNS** and
+   **HTTPS Certificates**. Installable web apps and push notifications need HTTPS.
+3. **Start the Dugout.**
+   ```bash
+   vccpm serve --install      # as a service: launchd (macOS) / systemd --user (Linux); or `vccpm serve` in the foreground
+   ```
+4. **Publish it to your tailnet only.**
+   ```bash
+   tailscale serve --bg 8787  # → https://<machine-name>.<your-tailnet>.ts.net
+   tailscale serve status     # shows the URL
+   ```
+   Use `serve`, **never `funnel`**: funnel would put the Dugout on the public internet.
+   The `tailscale` command must be on PATH (on macOS, turn on the Tailscale app's command-line integration).
+   On Linux, run it once with `sudo`, or allow your user with `sudo tailscale set --operator=$USER`.
+5. **Pair the phone.**
+   ```bash
+   vccpm pair                 # prints the URL and a one-time code (valid 10 minutes)
+   ```
+   Open the URL on the phone and enter the code. Each device gets its own token; `vccpm devices` lists them and
+   `vccpm devices --revoke <id>` signs one out.
+6. **Install it as an app and allow notifications.**
+   - iPhone (iOS 16.4 or later): open the URL in **Safari** → Share → **Add to Home Screen**, open the Dugout from the
+     home screen, then Settings → **Enable notifications**. (iOS only sends web push to home-screen apps.)
+   - Android: open the URL in **Chrome** → ⋮ → **Install app** (or Add to Home screen), then Settings → **Enable notifications**.
+   - Voice: tap the microphone and allow it when asked (the browser's own speech recognition).
+7. **On the computer itself:** open `http://127.0.0.1:8787` and pair that browser the same way (`vccpm pair`).
+
+Windows (WSL 2): run `vccpm serve` inside WSL and Tailscale either inside WSL or on Windows. WSL forwards its
+`localhost` to Windows, so `tailscale serve --bg 8787` on Windows reaches the Dugout running in WSL.
+
+**If the phone can't open the URL:** check that the phone's Tailscale VPN is on and on the same tailnet
+(`tailscale status` on the computer should list the phone), that `tailscale serve status` shows port 8787, that HTTPS
+certificates are enabled (the first visit can take a few seconds while the certificate is issued), and that the
+Dugout is running (`curl -sI http://127.0.0.1:8787` on the computer).
+
+**What reaches the phone:** every API call needs a paired-device token. Push notifications carry only team, task
+and kind; details load in the app over your tailnet. Push keys (VAPID) are generated into `.secrets/` on first use.
+Set `[dugout] vapid_sub` in `board.toml` to a `mailto:` you control (it identifies the sender to Apple and Google).
 
 ## Quality pipeline (every fielder change)
 1. Fielder works in a crease with your `node_modules` / `.venv` linked in (installs are blocked), self-checks
