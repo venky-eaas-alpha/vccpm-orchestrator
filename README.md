@@ -5,6 +5,9 @@ LLM account, working your repos' TODO.md backlogs behind owner approval gates. S
 **OpenAI Codex** (OpenAI models, or local open models through Ollama / LM Studio) or **Gemini CLI**, chosen per
 account, and the same umpire, checks and reviews apply to all of them.
 
+What is built but not yet validated in real use (other engines, parts of the quality pipeline, Linux and
+Windows) is listed in [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
+
 | Role | Agent |
 |---|---|
 | Match Referee | supervisor across all teams (`vccpm scorecard --narrate`) |
