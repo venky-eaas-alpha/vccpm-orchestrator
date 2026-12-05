@@ -1,4 +1,4 @@
-const CACHE = 'dugout-20261205193759';
+const CACHE = 'dugout-20261205224415';
 const SHELL = ['/manifest.webmanifest', '/icon-192.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); });
 self.addEventListener('activate', e => e.waitUntil(

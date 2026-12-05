@@ -308,11 +308,13 @@ def _run_claude(b, p, role, prompt, cwd, system_file, task_id=None, allowed=None
         r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout_min * 60)
         out = r.stdout
     except FileNotFoundError:
+        log_event(pkey, task_id, role, None, "over_end", "cli missing")
         engines.cleanup(temps)
         log_event(pkey, task_id, role, None, "error", f"{engines.BINARY[eng]} CLI not installed")
         say(f"  ✗ {role}: the {engines.BINARY[eng]} CLI is not installed (account {account}, engine {eng})")
         return None, {"outcome": "error"}
     except subprocess.TimeoutExpired:
+        log_event(pkey, task_id, role, None, "over_end", "timeout")
         engines.cleanup(temps)
         log_event(pkey, task_id, role, None, "retired_hurt", f"timed out after {timeout_min}m")
         with connect() as con:
@@ -320,6 +322,7 @@ def _run_claude(b, p, role, prompt, cwd, system_file, task_id=None, allowed=None
                         (pkey, task_id, role, started, now(), "timeout"))
         return None, {"outcome": "timeout"}
     engines.cleanup(temps)
+    log_event(pkey, task_id, role, None, "over_end", f"exit {r.returncode}")   # the real end of the session
     res = engines.parse(eng, out)
     if res.get("rate"):
         record_usage(b, account, res["rate"])
@@ -870,6 +873,7 @@ def third_man(b, p, tid):
     tmo = int(b["vccpm"].get("check_timeout_min", 10))
     nice = int(b["vccpm"].get("session_nice", 10))
     say(f"🧤 Third Man: {len(items)} check(s) on {tid} — {', '.join(sorted({i['pkg'] for i in items}))}")
+    log_event(p["key"], tid, "third_man", None, "checks_start", f"{len(items)} check(s): {', '.join(sorted({i['pkg'] for i in items}))}")
     known = {(x["pkg"], x["name"], x["cmd"]): x for x in state.get("baseline", [])}
     todo_base = [i for i in items if (i["pkg"], i["name"], i["cmd"]) not in known]
     if todo_base:

@@ -80,3 +80,6 @@ table.score th:first-child, table.score td:first-child { text-align: left; }
 .feed div { padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .feed .t { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 6px; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--good); margin-right: 6px; animation: pulse 1.4s infinite; }
+
+.sess.waiting { opacity: .85; border-style: dashed; }
+.sess.stuck { border-color: var(--bad); }
