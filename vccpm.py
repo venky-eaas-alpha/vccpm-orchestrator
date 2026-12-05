@@ -308,11 +308,13 @@ def _run_claude(b, p, role, prompt, cwd, system_file, task_id=None, allowed=None
         r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout_min * 60)
         out = r.stdout
     except FileNotFoundError:
+        log_event(pkey, task_id, role, None, "over_end", "cli missing")
         engines.cleanup(temps)
         log_event(pkey, task_id, role, None, "error", f"{engines.BINARY[eng]} CLI not installed")
         say(f"  ✗ {role}: the {engines.BINARY[eng]} CLI is not installed (account {account}, engine {eng})")
         return None, {"outcome": "error"}
     except subprocess.TimeoutExpired:
+        log_event(pkey, task_id, role, None, "over_end", "timeout")
         engines.cleanup(temps)
         log_event(pkey, task_id, role, None, "retired_hurt", f"timed out after {timeout_min}m")
         with connect() as con:
@@ -320,6 +322,7 @@ def _run_claude(b, p, role, prompt, cwd, system_file, task_id=None, allowed=None
                         (pkey, task_id, role, started, now(), "timeout"))
         return None, {"outcome": "timeout"}
     engines.cleanup(temps)
+    log_event(pkey, task_id, role, None, "over_end", f"exit {r.returncode}")   # the real end of the session
     res = engines.parse(eng, out)
     if res.get("rate"):
         record_usage(b, account, res["rate"])
@@ -870,6 +873,7 @@ def third_man(b, p, tid):
     tmo = int(b["vccpm"].get("check_timeout_min", 10))
     nice = int(b["vccpm"].get("session_nice", 10))
     say(f"🧤 Third Man: {len(items)} check(s) on {tid} — {', '.join(sorted({i['pkg'] for i in items}))}")
+    log_event(p["key"], tid, "third_man", None, "checks_start", f"{len(items)} check(s): {', '.join(sorted({i['pkg'] for i in items}))}")
     known = {(x["pkg"], x["name"], x["cmd"]): x for x in state.get("baseline", [])}
     todo_base = [i for i in items if (i["pkg"], i["name"], i["cmd"]) not in known]
     if todo_base:
@@ -944,7 +948,12 @@ def squareleg_review(b, p, tid):
     issues = list(rep.get("issues", []))
     for a in rep.get("acceptance", []):
         if a.get("met") is False:
-            issues.append({"severity": "blocking", "title": f"Acceptance criterion not met: {a.get('criterion', '')[:160]}",
+            # an unmet criterion blocks only when Square Leg asks for changes and the fielder could have met it here;
+            # one outside this task's workspace (another repo, needs access or a decision) is the brief's problem
+            outside = bool(a.get("out_of_scope")) or rep.get("verdict") == "approve"
+            issues.append({"severity": "major" if outside else "blocking",
+                           "title": (f"Not met, outside this task's scope: " if outside else "Acceptance criterion not met: ")
+                           + a.get("criterion", "")[:160],
                            "file": "", "line": 0, "detail": a.get("evidence", "")})
     record_findings(p, tid, issues, kind="quality")
     log_event(p["key"], tid, "squareleg", None, "review", f"verdict={rep.get('verdict')} · {rep.get('summary', '')[:300]}")
@@ -1352,8 +1361,13 @@ def cmd_drs(a):
     else:
         cwd = get_task(f["task_id"])["workdir"]
     say(f"📺 Third Umpire reviewing finding #{f['id']}…")
-    prompt = (f"Finding #{f['id']} ({f['severity']}): {f['title']}\nLocation: {f['file']}:{f['line']}\n"
+    kind = "Square Leg code-quality" if f.get("kind") == "quality" else "Short Leg security"
+    prompt = (f"{kind} finding #{f['id']} ({f['severity']}): {f['title']}\nLocation: {f['file']}:{f['line']}\n"
               f"Detail: {f['detail']}\n" + (f"Challenger's argument: {a.reason}\n" if a.reason else ""))
+    if not f["task_id"].startswith("sweep:"):
+        t = get_task(f["task_id"])
+        prompt += (f"\nTask {t['id']}: {t['title']}\nThe task's change: {diff_cmd(t)}\n"
+                   f"Captain's brief (with acceptance criteria):\n{(t.get('brief') or '')[:3000]}\n")
     out, _ = run_claude(b, p, "umpire3", prompt, cwd, ROLES / "third_umpire.md", task_id=f["task_id"],
                         allowed=["Read", "Glob", "Grep", "Bash"], denied=["Edit", "Write", "NotebookEdit"],
                         readonly=True, timeout_min=b["vccpm"]["reviewer_timeout_min"])

@@ -162,15 +162,54 @@ def live():
             open_s[k] = {"team": e["project"], "task": e["task_id"], "role": e["role"], "started": e["ts"],
                          "balls": 0, "last": None, "last_ts": e["ts"], "account": m.group(1) if m else None}
         elif k in open_s:
-            if e["kind"] in ("stop", "retired_hurt", "error", "stalled"):
+            # a session ends when VCCPM sees the process exit (over_end). Claude Code's Stop hook also fires
+            # mid-session (sub-agents, background work), so "stop" alone no longer hides a running session.
+            if e["kind"] in ("over_end", "retired_hurt", "error", "stalled"):
                 open_s.pop(k, None)
             elif e["kind"] in ("ball", "umpire_deny"):
                 open_s[k]["balls"] += 1
                 open_s[k]["last"] = ("✋ " if e["kind"] == "umpire_deny" else "") + (e["detail"] or "")[:140]
                 open_s[k]["last_ts"] = e["ts"]
-    sessions = list(open_s.values())
+    # a process that died without an over_end (crash, reboot, or one started before over_end existed) drops off
+    # after the longest session time limit
+    limit = max(int(b["vccpm"].get(k, 45)) for k in ("fielder_timeout_min", "reviewer_timeout_min", "captain_timeout_min")) * 1.5
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=limit)).isoformat()
+    with connect() as con:     # every finished session has an overs row with its end time, old ones included
+        ended = [dict(r) for r in con.execute("select project, coalesce(task_id,'') t, role, ended from overs where ended>?",
+                                              (since,))]
+    def finished(x):
+        return any(o["project"] == x["team"] and o["t"] == (x["task"] or "") and o["role"] == x["role"]
+                   and (o["ended"] or "") >= x["started"] for o in ended)
+    sessions = [x for x in open_s.values() if x["started"] >= cutoff and not finished(x)]
     for x in sessions:
         x["title"] = title.get(x["task"] or "", "")
+    # tasks "batting" with no AI session open right now: say what they are waiting on, and flag ones gone quiet
+    stall = int(b["vccpm"].get("stall_minutes", 30))
+    busy = {x["task"] for x in sessions if x["task"]}
+    phase_kinds = ("slot_wait", "slot_acquired", "clash_wait", "checks_start", "checks", "check_retry", "medium_round",
+                   "over_start", "stop", "review", "go", "dugout_go", "dugout_fix", "refresh")
+    between = []
+    for row in tasks:
+        if row["status"] != "in_progress" or row["id"] in busy:
+            continue
+        mine = [e for e in ev if e["task_id"] == row["id"] and e["kind"] in phase_kinds]
+        last = mine[-1] if mine else None
+        kind = last["kind"] if last else ""
+        if kind == "slot_wait":
+            what = "⏳ queued for a fielder slot (" + (last["detail"] or "") + ")"
+        elif kind == "clash_wait":
+            what = "⏳ waiting so it doesn't clash: " + (last["detail"] or "")
+        elif kind == "checks_start":
+            what = "🧤 Third Man running tests / typecheck / lint (" + (last["detail"] or "") + ")"
+        else:
+            what = "between steps"
+        ts = (last or {}).get("ts") or row["updated"] or now()
+        age_min = (datetime.now(timezone.utc) - datetime.fromisoformat(ts)).total_seconds() / 60
+        waiting = kind in ("slot_wait", "clash_wait")
+        between.append({"team": row["project"], "task": row["id"], "title": row["title"], "what": what, "since": ts,
+                        "stuck": (not waiting) and age_min > stall,
+                        "hint": "no activity for a while: the job may have stopped. Open the task and tap Fix or "
+                                "Refresh, or run `vccpm umpire --fix`" if (not waiting) and age_min > stall else ""})
     teams = []
     for key, t in b["projects"].items():
         counts = {}
@@ -180,6 +219,7 @@ def live():
         notes = [e["detail"] for e in ev if e["project"] == key and e["kind"] == "captains_notes"][-1:]
         teams.append({"key": key, "name": t["name"], "account": vccpm.project(b, key)["account"], "counts": counts,
                       "sessions": [x for x in sessions if x["team"] == key],
+                      "between": [x for x in between if x["team"] == key],
                       "captains_notes": notes[0] if notes else "",
                       "recent": [{"id": r["id"], "title": r["title"], "status": r["status"], "position": r["position"],
                                   "updated": r["updated"]} for r in sorted(
@@ -187,7 +227,7 @@ def live():
                           key=lambda r: r["updated"] or "", reverse=True)[:8]]})
     feed = [{"ts": e["ts"], "team": e["project"], "task": e["task_id"], "role": e["role"], "kind": e["kind"],
              "detail": (e["detail"] or "")[:160]} for e in ev
-            if e["kind"] in ("over_start", "stop", "umpire_deny", "notify", "retired_hurt", "error", "stalled",
+            if e["kind"] in ("over_start", "over_end", "umpire_deny", "notify", "retired_hurt", "error", "stalled",
                              "captains_notes", "approved", "rejected")][-40:][::-1]
     return {"teams": teams, "feed": feed, "usage": vccpm.usage_rows(),
             "stop_at": vccpm.usage_cfg(b)["stop_at"], "at": now()}
@@ -497,7 +537,7 @@ def act(tid, body, device):
     if action == "drs":
         def drs_all():
             for f in vccpm.open_findings(tid):
-                if f["severity"] in ("critical", "high"):
+                if f["severity"] in ("critical", "high", "blocking"):
                     class A:
                         finding = f["id"]
                         reason = body.get("reason")

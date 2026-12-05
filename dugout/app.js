@@ -624,6 +624,7 @@ function addTaskSheet(team) {
 /* ── live dashboard ────────────────────────────────────────────────── */
 const ROLE = { captain: '🧢 Captain setting the field', cover: '🏏 Cover batting', slip: '🏏 Slip batting', wicketkeeper: '🧤 Keeper batting',
   deep: '🏏 Deep batting', gully: '🏏 Gully batting', shortleg: '🪖 Short Leg reviewing', proposal: '📝 Writing proposal',
+  squareleg: '📐 Square Leg reviewing', coach: '🧑‍🏫 Coach learning', scout: '🔭 Captain scouting',
   umpire3: '📺 Third Umpire', analyst: '📊 Analyst writing', referee: '🧑‍⚖️ Referee reporting', ping: '· ping', probe: '· usage probe' };
 const STATUS = { in_progress: 'batting', ready: 'ready', needs_fix: 'needs fix', blocked_security: 'PR blocked', blocked: 'wicket',
   proposed: 'proposal', confirmed: 'confirmed', maiden: 'maiden', retired_hurt: 'retired hurt', committed: 'committed', pending: 'pending' };
@@ -646,7 +647,9 @@ async function liveView() {
           `<span class="badge ${k === 'blocked_security' ? 'k-critical' : k === 'ready' ? 'k-ready' : k === 'in_progress' ? 'k-proposal' : ''}">${c[k]} ${l}</span>`).join('')}</div>
         ${sess.length ? sess.map(s => `<div class="sess ${esc(s.role)}"><b>${esc(ROLE[s.role] || s.role)}</b>${s.task ? ` · ${esc(s.task)}` : ''} · ${ago(s.started)}${s.account ? ` · <span class="badge">on ${esc(s.account)}</span>` : ''}
           ${s.title ? `<div>${esc(s.title)}</div>` : ''}<div class="last">${s.balls} balls${s.last ? ' · last: ' + esc(s.last) : ''} (${ago(s.last_ts)} ago)</div></div>`).join('')
-          : '<p class="muted">Nobody on the field.</p>'}
+          : ((t.between || []).length ? '' : '<p class="muted">Nobody on the field.</p>')}
+        ${(t.between || []).map(x => `<div class="sess ${x.stuck ? 'stuck' : 'waiting'}"><b>${esc(x.what)}</b> · <a href="#/task/${encodeURIComponent(x.task)}" style="color:inherit">${esc(x.task)}</a> · ${ago(x.since)}
+          <div>${esc(x.title)}</div>${x.stuck ? `<div class="last">⚠ ${esc(x.hint)}</div>` : ''}</div>`).join('')}
         ${t.recent.filter(r => r.status !== 'in_progress').length ? `<details><summary class="muted">Recent results</summary>${t.recent.filter(r => r.status !== 'in_progress').map(r =>
           `<a class="muted" style="display:block;padding:4px 0;color:inherit" href="#/task/${encodeURIComponent(r.id)}">${esc(STATUS[r.status] || r.status)} · ${esc(r.id)} · ${esc(r.title)}</a>`).join('')}</details>` : ''}
         ${use(t.account).map(meter).join('')}

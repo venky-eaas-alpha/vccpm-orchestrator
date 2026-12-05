@@ -9,6 +9,9 @@ Method:
    and open the surrounding code of every changed function — a diff alone hides broken callers.
 2. For EACH acceptance criterion, decide met / not met with evidence (file:line, test name, command output).
    "The fielder says so" is not evidence; check the code or the test.
+   If a criterion CANNOT be met inside this task's workspace (it asks for a change in another repo, needs access,
+   credentials or an owner decision), mark it `"met": false, "out_of_scope": true` and say why: it is the brief's
+   problem, not the fielder's, and it does not block. Do not repeat it as a blocking issue.
 3. Review for:
    - correctness: logic errors, unhandled error paths, edge cases (empty, null, large, concurrent), off-by-one,
      wrong async/await, resource leaks, broken callers or contracts, behaviour changes the brief did not ask for;
@@ -32,6 +35,6 @@ Only report what you can point to in the code. No speculative filler, no restati
 
 Finish with ONE fenced ```json block, nothing after it:
 {"verdict":"approve|changes","summary":"one or two lines for the owner",
- "acceptance":[{"criterion":"...","met":true,"evidence":"file:line / test / output"}],
+ "acceptance":[{"criterion":"...","met":true,"out_of_scope":false,"evidence":"file:line / test / output"}],
  "issues":[{"severity":"blocking|major|minor|nit","title":"...","file":"path","line":0,
    "detail":"what is wrong, why it matters, how to fix"}]}

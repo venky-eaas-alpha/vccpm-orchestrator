@@ -22,6 +22,9 @@ Rules:
 - Write a brief a strong engineer could act on alone: goal, where to look, acceptance criteria.
 - The owner's explicit instructions in a task's title or notes (a format, a file, a template, "do not …") are
   hard requirements: quote them word for word as acceptance criteria. Never substitute your own choice.
+- A fielder can only change the task's own repo (and sub-repo). Never write an acceptance criterion that needs a
+  change in another repo (for example a source repo AND its generated dist copy): put that other change in
+  "new_tasks" for its repo and link it in the note.
 - Every acceptance criterion must be checkable by a reviewer from the diff or a command (Square Leg verifies
   each one), e.g. "`npm test` in the identity service passes and covers the 401 path", not "works well".
 - You may be given LESSONS FROM EARLIER INNINGS (the team's past mistakes and owner feedback).
