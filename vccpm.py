@@ -203,6 +203,12 @@ def sh(cmd, cwd=None, check=True):
             CREASE_EXCLUDE.write_text("\n".join(DEP_LINK_NAMES) + "\n")
         cmd = ["git", "-c", f"core.excludesFile={CREASE_EXCLUDE}", *cmd[1:]]
     r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    for _ in range(10):                          # another process (e.g. the Dugout reading a diff) holds index.lock
+        if r.returncode == 0 or "index.lock" not in (r.stderr or ""):
+            break
+        import time
+        time.sleep(0.5)
+        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
     if check and r.returncode != 0:
         raise RuntimeError(f"{' '.join(map(str, cmd))}\n{r.stderr.strip()}")
     return r.stdout
@@ -431,14 +437,29 @@ def _link_deps(src, dest, tid):
 
 def crease_snapshot(wd):
     """The crease's full working state (tracked + untracked, minus ignored) as a git tree id."""
+    with crease_lock(wd):
+        return _crease_snapshot(wd)
+
+
+def _crease_snapshot(wd):
     sh(["git", "add", "-A"], cwd=wd)
     unstage_dep_links(wd)
     return sh(["git", "write-tree"], cwd=wd).strip()
 
 
 def crease_restore(wd, tree):
-    """Put the crease back to a snapshot tree: index and files, removing anything not in it."""
-    sh(["git", "reset", "-q", "--hard", "HEAD"], cwd=wd)
+    """Put the crease back to a snapshot tree: index and files, removing anything not in it.
+    Sandbox creases are `git init` copies with no commit, so there may be no HEAD to reset to."""
+    with crease_lock(wd):
+        _crease_restore(wd, tree)
+
+
+def _crease_restore(wd, tree):
+    if subprocess.run(["git", "rev-parse", "--verify", "-q", "HEAD"], cwd=wd, capture_output=True).returncode == 0:
+        sh(["git", "reset", "-q", "--hard", "HEAD"], cwd=wd)
+    else:
+        sh(["git", "add", "-A"], cwd=wd)          # stage everything so read-tree can replace or remove it
+        unstage_dep_links(wd)
     sh(["git", "clean", "-fdq"], cwd=wd)
     sh(["git", "read-tree", "-u", "--reset", tree], cwd=wd)
 
@@ -625,6 +646,17 @@ def pr_link(remote, branch):
     return ""
 
 
+_CREASE_LOCKS = {}
+_CREASE_LOCKS_GUARD = threading.Lock()
+
+
+def crease_lock(wd):
+    """One git operation at a time per crease (Square Leg and Short Leg review in parallel threads)."""
+    key = str(Path(wd).resolve())
+    with _CREASE_LOCKS_GUARD:
+        return _CREASE_LOCKS.setdefault(key, threading.RLock())
+
+
 def unstage_dep_links(wd):
     """Drop linked node_modules/.venv symlinks from the crease index (a fielder's own `git add` could stage them)."""
     for line in sh(["git", "ls-files", "-s"], cwd=wd).splitlines():
@@ -635,6 +667,11 @@ def unstage_dep_links(wd):
 
 def crease_diff(t, stat=True):
     wd = t["workdir"]
+    with crease_lock(wd):
+        return _crease_diff(t, wd, stat)
+
+
+def _crease_diff(t, wd, stat):
     sh(["git", "add", "-A"], cwd=wd)           # staging inside the private crease only
     unstage_dep_links(wd)
     args = ["git", "diff", "--cached", "--stat" if stat else "--binary", t["baseline"], "--", ".", ":(exclude)TODO.md"]
@@ -856,11 +893,17 @@ def reviews(b, p, tid):
         held = [f.result() for f in (sq, sl)]
     if "held" in held:
         return
-    gate(b, p, tid)
-    t = get_task(tid)
+    finish_reviews(b, p, tid)
+
+
+def finish_reviews(b, p, tid):
+    """The umpire's decision after both reviews, plus the one-time fix round for medium security findings."""
     mediums = [f for f in open_findings(tid) if (f.get("kind") or "security") == "security" and f["severity"] == "medium"]
-    state = json.loads(t.get("checks") or "{}")
-    if t["status"] == "ready" and mediums and b["vccpm"].get("fix_mediums", True) and not state.get("medium_round"):
+    state = json.loads(get_task(tid).get("checks") or "{}")
+    round_due = bool(mediums) and b["vccpm"].get("fix_mediums", True) and not state.get("medium_round")
+    gate(b, p, tid, quiet_ready=round_due)      # no "Ready" alert when a fix round follows
+    t = get_task(tid)
+    if t["status"] == "ready" and round_due:
         state["medium_round"] = True
         set_task(tid, checks=json.dumps(state), status="in_progress")
         log_event(p["key"], tid, "umpire", None, "medium_round", f"{len(mediums)} medium security finding(s)")
@@ -950,7 +993,7 @@ def open_findings(tid):
             "select * from findings where task_id=? and status in ('open','upheld') order by id", (tid,))]
 
 
-def gate(b, p, tid):
+def gate(b, p, tid, quiet_ready=False):
     """Umpire's decision after Short Leg: OUT (critical), back to captain (high), or ready."""
     t = get_task(tid)
     fs = open_findings(tid)
@@ -973,7 +1016,8 @@ def gate(b, p, tid):
                p["key"], tid, mobile=True, kind="high")
     else:
         set_task(tid, status="ready")
-        notify("Ready for approval", f"{p['name']} {tid}: `vccpm approve {tid}`", p["key"], tid, mobile=True, kind="ready")
+        if not quiet_ready:
+            notify("Ready for approval", f"{p['name']} {tid}: `vccpm approve {tid}`", p["key"], tid, mobile=True, kind="ready")
 
 
 def propose(b, p, tid):
