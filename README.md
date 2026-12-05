@@ -104,6 +104,68 @@ vccpm doctor
 Everything that is yours stays out of git: `board.toml`, `teams/`, `.secrets/`, `library/` (team docs and lessons),
 `scorebook.db`, `worktrees/`, `jobs/`, logs. `.gitignore` is a whitelist, so new runtime files are ignored by default.
 
+## Add your repositories (teams)
+
+A **team** is one project: one or more repos, one account (and so one engine), its own backlog and lessons.
+Each team is a file `teams/<key>.toml` (git-ignored). Create it with the CLI or by copying
+`examples/team.example.toml`.
+
+```bash
+# 1. an account for the team (skip if you already have one); any engine
+vccpm account add personal                                   # Claude (default)
+vccpm account add openai --engine codex --api-key-env OPENAI_API_KEY
+vccpm account add local  --engine codex --provider ollama --model gpt-oss:20b
+vccpm account add google --engine gemini
+vccpm login <account>                                        # once per account
+
+# 2. the team: --repo is path[:git|umbrella|sandbox], repeat it; the first one is the primary repo
+vccpm team add web --name "Web app" --account personal --prefix WEB \
+  --repo ~/code/web-app \
+  --repo ~/code/platform:umbrella \
+  --repo ~/code/vendor-sdk --confirm-first vendor-sdk \
+  --focus "tenant isolation, authn/authz, secrets in repo"
+
+# 3. backlog: TODO.md in each repo (vccpm init creates missing ones)
+vccpm init
+vccpm scout web                 # optional: the captain proposes TODO items from the code
+vccpm add web "Fix the 500 on /login when the session expired" --priority P1
+vccpm doctor && vccpm ping web  # setup check + one tiny session on the team's account
+```
+
+**Repo modes** (`mode` in the team file, or `:mode` on `--repo`):
+
+| mode | Use for | How a fielder works on it |
+|---|---|---|
+| `git` (default) | a normal git repo | a git worktree per task on branch `vccpm/<task>`, seeded with your uncommitted changes |
+| `umbrella` | a folder holding several git repos | the task names a sub-repo (`--subrepo` / `(Repo: <dir>)` in TODO.md); worktree of that repo |
+| `sandbox` | not a git repo, or no worktrees wanted | an rsync copy with a diff baseline; approving applies the patch to your folder |
+
+**Repo options** (in the team file):
+
+| option | Meaning |
+|---|---|
+| `primary = true` | default repo for `vccpm add` and for tasks other agents file |
+| `confirm_before_change = true` | fielders only write a proposal; you `vccpm confirm` before anything changes |
+| `todo_writable = false` | VCCPM never edits this repo's TODO.md |
+| `backlog = "linked"` | no backlog of its own; tasks exist only when another repo's task needs them (`vccpm add --for <task>`) |
+| `checks_auto = false` / `[repos.checks]` | turn off or override the Third Man's detected test / typecheck / lint commands (package dir → commands) |
+
+**TODO.md format** (one per repo; headings carry the priority):
+
+```markdown
+## P1 — Important
+- [ ] **Fix the 500 on /login when the session expired** (Owner: —) — repro: expire the cookie, reload
+- [ ] **Add rate limiting to the public API** (Owner: —) (Repo: api-gateway) — umbrella repos name the sub-repo
+## P2 — Nice to have
+- [ ] **Document the deploy runbook** (Owner: —)
+```
+Markers: `[ ]` pending · `[~]` in progress · `[!]` blocked · `[?]` proposed · `[x]` done. Items you own
+(`Owner: <your name>`) are never picked by a captain.
+
+**Remove or change a team:** `vccpm team remove <key>` (archived to `teams/retired/`; `vccpm team restore <key>`
+brings it back), `vccpm team account <key> <account>` (run it on another account, e.g. at a usage limit;
+`--reset` to go back), `vccpm team list`.
+
 ## Quick start
 ```bash
 vccpm doctor && vccpm usage --refresh   # setup + subscription usage (Claude accounts)
@@ -146,6 +208,33 @@ Config: `board.toml` (globals, accounts, usage, dugout) and `teams/<key>.toml` (
 - Nothing is worked on until you `vccpm release <task>` (or Release in Dugout); the captain plan → `go` gate still applies.
   Repos with `todo_writable = false` / `backlog = "linked"` are never written — the task goes to the team's primary repo.
 - Example client: a news/vulnerability radar agent hands over findings that match a team's stack.
+
+## Command reference
+
+| Area | Command | What it does |
+|---|---|---|
+| Setup | `vccpm init` | create profile dirs, the scorebook and missing TODO.md files |
+| | `vccpm account add <name> [--engine claude\|codex\|gemini] [--provider ollama\|lmstudio] [--api-key-env VAR] [--model M]` | add an account; `account list` / `account remove` |
+| | `vccpm login <account>` | sign the account's own profile in |
+| | `vccpm doctor` · `vccpm ping [team]` · `vccpm usage [--refresh]` | check setup · one tiny session per team · subscription usage (Claude) |
+| Teams | `vccpm team add/remove/restore/list/account` | manage teams (see above) |
+| Backlog | `vccpm add <team> "title" [--priority P0\|P1\|P2] [--repo key] [--subrepo dir]` | add a task to a team's TODO.md |
+| | `vccpm scout <team>` · `vccpm sync` | captain proposes TODO items from the code · re-read TODO.md files |
+| Play | `vccpm play <team\|all> [--plan-only] [--task ID] [--goal "…"]` | captain picks tasks and writes briefs (waits for your go) |
+| | `vccpm plan [team]` · `vccpm go <task…> \| --team <team>` | what is planned · start fielders |
+| | `vccpm tasks [team]` · `vccpm show <task>` | list tasks · detail, brief, diff, findings |
+| Review | `vccpm approve <task> [--diff] [--accept-high]` | review the change, then apply / commit / push + PR (asks before each) |
+| | `vccpm fix <task>` · `vccpm reject <task>` · `vccpm refresh <task>` | back to the fielder · back to the captain · merge onto newer code and re-review |
+| | `vccpm confirm <task>` | allow a proposed change in a confirm-first repo |
+| | `vccpm hold <task>` · `vccpm release <task>` | park a task / let captains pick it again |
+| Security | `vccpm review <task\|team>` · `vccpm findings` · `vccpm drs <finding>` | Short Leg review or full sweep · open findings · Third Umpire appeal |
+| Learning | `vccpm coach <team>` · `vccpm lessons list\|add\|retire\|approve` · `vccpm feedback <task> "…"` | the Coach's lessons and your feedback |
+| Docs | `vccpm analyse <team\|all>` | Analyst refreshes `library/<team>/` |
+| Watch | `vccpm scorecard [--narrate]` · `vccpm umpire` · `vccpm events` | score · stalls and denials · ball-by-ball log |
+| Phone | `vccpm serve [--install]` · `vccpm pair` · `vccpm devices [--revoke ID]` | Dugout app server · pair a phone · paired devices |
+| Recovery | `vccpm resume <team>` · `vccpm stale-check` · `vccpm clean <task>` | continue after a usage hold · mark out-of-date changes · remove a task's workspace |
+
+Every command has `--help`. Nothing is committed, pushed or applied without `vccpm approve` and your "y".
 
 ## License
 
