@@ -220,7 +220,8 @@ def account_list():
     for name, acc in b["accounts"].items():
         w = use.get(name, {})
         okid, signed_as = vccpm.account_identity(b, name)
-        out.append({"name": name, "label": acc.get("label", name), "logged_in": logged_in(name),
+        out.append({"name": name, "label": acc.get("label", name), "engine": vccpm.engines.engine_of(acc),
+                    "logged_in": logged_in(name),
                     "identity_ok": okid, "signed_in_as": signed_as, "expected": acc.get("email", ""),
                     "five_hour": (w.get("five_hour") or {}).get("utilization"), "weekly": (w.get("seven_day") or {}).get("utilization"),
                     "resets": (w.get("five_hour") or {}).get("resets_at"), "teams": teams.get(name, [])})
@@ -340,6 +341,9 @@ def start_login(name, label=None, email=None, open_browser=False):
             (vccpm.HOME / "board.toml").write_text(txt, encoding="utf-8")
             b = vccpm.board()
     email = email or (b["accounts"][name].get("email") or None)
+    if vccpm.engines.engine_of(b["accounts"][name]) != "claude":
+        raise ValueError(f"'{name}' is a {vccpm.engines.engine_of(b['accounts'][name])} account — sign it in on the Mac "
+                         f"with `vccpm login {name}`")
     env = vccpm.account_env(b, name)
     if not open_browser:
         env["BROWSER"] = "/usr/bin/true"

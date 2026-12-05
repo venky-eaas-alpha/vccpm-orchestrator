@@ -13,7 +13,7 @@ fielder_timeout_min   = 45     # umpire retires a fielder (retired hurt) after t
 reviewer_timeout_min  = 20     # Short Leg / Third Umpire
 captain_timeout_min   = 10
 stall_minutes         = 30     # umpire flags in-progress tasks with no activity
-notify                = "macos"
+notify                = "macos"   # macos | linux (notify-send) | none
 session_nice          = 10     # agent sessions (and their builds/tests) run at lower CPU priority
 check_retries         = 1      # Third Man: automatic fielder rounds when its change breaks a check
 check_timeout_min     = 10     # Third Man: time limit per check command
@@ -53,6 +53,23 @@ email      = "you@example.com"                 # VCCPM refuses to run if this pr
 config_dir = "~/.claude-accounts/work"
 label      = "Work subscription"
 email      = "you@work.example.com"
+
+# Other engines (see README → Engines). Keys are read from your environment, never stored here.
+# [accounts.openai]
+# engine      = "codex"                       # OpenAI Codex CLI
+# config_dir  = "~/.vccpm-accounts/openai"    # CODEX_HOME for this account
+# api_key_env = "OPENAI_API_KEY"              # or omit and run `vccpm login openai` (ChatGPT sign-in)
+# model       = "gpt-5.6-sol"
+#
+# [accounts.local]
+# engine   = "codex"
+# provider = "ollama"                         # local open models; or "lmstudio"
+# model    = "gpt-oss:20b"
+#
+# [accounts.google]
+# engine      = "gemini"                      # Gemini CLI
+# config_dir  = "~/.vccpm-accounts/google"    # GEMINI_CLI_HOME for this account
+# api_key_env = "GEMINI_API_KEY"              # or omit and sign in with Google once
 
 # ── Usage limits (per Claude subscription) ───────────────────────────────────
 [usage]

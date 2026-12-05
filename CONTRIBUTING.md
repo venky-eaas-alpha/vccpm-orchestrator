@@ -9,3 +9,6 @@
   whitelist in `.gitignore` explicitly.
 - No real account emails, tokens, hostnames, client names or repo paths in code, prompts or examples: use
   placeholders like `you@example.com` and `~/code/example-app`.
+- VCCPM is licensed under the PolyForm Noncommercial License 1.0.0. By contributing, you agree that your
+  contribution is provided under the same licence and that the maintainer may also license it commercially.
+- A new engine must support a blocking pre-tool hook so the umpire can enforce the rules (see `engines.py`).

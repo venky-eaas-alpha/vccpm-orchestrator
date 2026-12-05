@@ -29,10 +29,10 @@ DENY_BASH = [
     (r"\b(terraform|tofu)\s+(apply|destroy|import|state)", "infrastructure changes are not allowed"),
     (r"\bkubectl\s+(apply|delete|create|patch|replace|scale|rollout|exec|edit|drain)", "cluster changes are not allowed"),
     (r"\bhelm\s+(install|upgrade|uninstall|rollback)", "cluster changes are not allowed"),
-    (r"(^|[\s;&|(])(aws|gcloud|az|doctl|eksctl)\s", "cloud CLIs are not allowed"),
-    (r"(^|[\s;&|(])(ssh|scp|sftp)\s", "remote shells are not allowed"),
+    (r"(^|[\s;&|('\"`])(aws|gcloud|az|doctl|eksctl)\s", "cloud CLIs are not allowed"),
+    (r"(^|[\s;&|('\"`])(ssh|scp|sftp)\s", "remote shells are not allowed"),
     (r"(^|[\s/;&|])(deploy[\w.-]*\.(sh|bat)|push-fix\.bat|git-commit\.bat|ssh-[\w.-]+\.(sh|bat))\b", "deploy/push scripts are not allowed"),
-    (r"(^|[\s;&|(])sudo\s", "sudo is not allowed"),
+    (r"(^|[\s;&|('\"`])sudo\s", "sudo is not allowed"),
     (r"\brm\s+-[a-zA-Z]*[rR][a-zA-Z]*\s+(?!/tmp/|/private/tmp/|/var/folders/|\$TMPDIR|\$\{TMPDIR)(/|~|\$HOME|\.\.)",
      "destructive delete outside the crease"),
     (r"curl[^|]*\|\s*(ba|z)?sh\b", "piping downloads into a shell is not allowed"),
@@ -178,10 +178,32 @@ def linked_deps(cwd):
         d = os.path.dirname(d)
 
 
+# The same laws for every engine: tool and event names differ per CLI.
+SHELL_TOOLS = {"Bash", "run_shell_command", "shell", "exec_command", "local_shell"}
+WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit", "write_file", "replace", "apply_patch", "edit"}
+EVENTS = {"BeforeTool": "PreToolUse", "AfterTool": "PostToolUse", "AfterAgent": "Stop", "SessionEnd": "Stop"}
+PATCH_FILE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.M)
+
+
+def tool_paths(ti):
+    paths = [ti.get(k) for k in ("file_path", "path", "notebook_path", "absolute_path", "dir_path") if isinstance(ti.get(k), str)]
+    if TOOL == "apply_patch":                          # Codex file edits: paths live inside the patch text
+        text = ti.get("command") or ti.get("input") or ti.get("patch") or ""
+        text = text if isinstance(text, str) else " ".join(map(str, text))
+        paths += [a or b for a, b in PATCH_FILE.findall(text)]
+    if TOOL in ("read_many_files",) and isinstance(ti.get("paths"), list):
+        paths += [x for x in ti["paths"] if isinstance(x, str)]
+    return [x.strip() for x in paths if x and x.strip()]
+
+
 def pre_tool():
     ti = INP.get("tool_input") or {}
-    if TOOL == "Bash":
+    if isinstance(ti, str):
+        ti = {"command": ti}
+    if TOOL in SHELL_TOOLS:
         cmd = ti.get("command", "")
+        if isinstance(cmd, list):
+            cmd = shlex.join(map(str, cmd))
         for rx, why in DENY_BASH:
             if re.search(rx, cmd):
                 deny(why)
@@ -200,13 +222,13 @@ def pre_tool():
                 if sensitive(piece) and existing(piece, INP.get("cwd")):
                     deny(f"'{piece}' is a protected secret file")
         return
-    paths = [ti.get(k) for k in ("file_path", "path", "notebook_path") if ti.get(k)]
+    paths = tool_paths(ti)
     if TOOL == "Glob" and ti.get("pattern"):
         paths.append(ti["pattern"])
     for p in paths:
         if sensitive(p):
             deny(f"'{p}' is a protected secret file")
-    if TOOL in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+    if TOOL in WRITE_TOOLS:
         if READONLY:
             deny("this role is read-only")
         for p in paths:
@@ -218,6 +240,7 @@ def pre_tool():
 
 if __name__ == "__main__":
     EVENT = sys.argv[1] if len(sys.argv) > 1 else "?"
+    EVENT = EVENTS.get(EVENT, EVENT)
     try:
         INP = json.load(sys.stdin)
     except Exception:
