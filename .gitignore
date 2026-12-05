@@ -1,0 +1,35 @@
+# VCCPM is published from a whitelist: everything is ignored unless listed below,
+# so runtime state, logs, secrets and your own board/teams can never be committed by accident.
+/*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/CONTRIBUTING.md
+!/.github/
+!/requirements.txt
+!/vccpm.py
+!/scorebook.py
+!/todo.py
+!/coach.py
+!/push.py
+!/dugout.py
+!/a2a.py
+!/stack.py
+!/checks.py
+!/bin/
+!/hooks/
+!/roles/
+!/dugout/
+!/examples/
+!/launchd/
+__pycache__/
+*.pyc
+.DS_Store
+# never, even inside whitelisted folders
+*.pem
+*.key
+.env
+.env.*
+*.db
+*.db-*
+*.log

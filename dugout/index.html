@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dugout</title>
+<meta name="theme-color" content="#0f3d2e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Dugout">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="icon" href="/icon-192.png">
+<link rel="stylesheet" href="/style.css?v=20261205193759">
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><img src="/icon-192.png" alt=""><span>Dugout</span></div>
+  <div id="conn" class="chip">…</div>
+</header>
+<main id="view" aria-live="polite"></main>
+<div id="sheet" class="sheet" hidden></div>
+<div id="toast" class="toast" hidden></div>
+<button id="mic" class="mic" aria-label="Speak a command" hidden>
+  <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12h-2Z"/></svg>
+</button>
+<nav class="tabs" id="tabs" hidden>
+  <a href="#/inbox" data-tab="inbox">Inbox</a>
+  <a href="#/live" data-tab="live">Live</a>
+  <a href="#/backlog" data-tab="backlog">Backlog</a>
+  <a href="#/score" data-tab="score">Score</a>
+  <a href="#/settings" data-tab="settings">Settings</a>
+</nav>
+<script src="/app.js?v=20261205193759"></script>
+</body>
+</html>
