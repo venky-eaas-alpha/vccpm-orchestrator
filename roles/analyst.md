@@ -15,6 +15,14 @@ Write for the owner and future engineers: accurate, specific, sourced from the c
 - Never include secret values, credentials, customer data or tokens; refer to them by location.
 
 Document kinds:
+- pitch        — the working notes fielders and reviewers read before every task (keep it short and exact).
+                 One section per repo, headed exactly `## repo: <repo key>`; in umbrella repos one
+                 `### <sub-repo dir>` per sub-repo that has code. In each: layout (top dirs and what lives
+                 there, generated / do-not-edit dirs), the EXACT commands to build, test (single file and
+                 full), typecheck and lint, verified from package.json / pyproject / Makefile / CI files, with
+                 jest/vitest always given `--maxWorkers=2`; conventions to follow (error handling, logging,
+                 test style, naming); checks known to be failing already (use `third_man_facts` from the team
+                 data); gotchas. At most ~60 lines per repo or sub-repo. No prose summary beyond one line.
 - product      — what it is, who it serves, capabilities/modules, current maturity, roadmap
                  (from TODO.md), open product questions.
 - architecture — components, responsibilities, data flow, integrations, tech stack, key

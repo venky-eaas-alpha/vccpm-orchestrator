@@ -68,6 +68,8 @@ def connect():
         con.execute("alter table tasks add column linked_to text")
     if "checks" not in cols:
         con.execute("alter table tasks add column checks text")
+    if "files" not in cols:
+        con.execute("alter table tasks add column files text")
     fcols = {r[1] for r in con.execute("pragma table_info(findings)")}
     if "kind" not in fcols:
         con.execute("alter table findings add column kind text default 'security'")

@@ -27,11 +27,16 @@ Rules:
 - You may be given LESSONS FROM EARLIER INNINGS (the team's past mistakes and owner feedback).
   Put the relevant ones into each brief as acceptance criteria, citing them as [L<id>], so the fielder can't miss them.
 - Inspect the code read-only (Read/Glob/Grep) when it helps you write a better brief.
+- List the files (or directories) each selected task will most likely change in "files". Tasks that touch the
+  same files are run one after the other, so be specific; prefer 2 tasks on different files over 2 on the same.
+- Use the PITCH REPORT (if given) for the repo layout and the exact test commands; put the right test command
+  for the task into its acceptance criteria.
 - Never read secret files (.pem, .env, *details.txt, keys).
 
 Finish with ONE fenced ```json block, nothing after it:
 {"selected":[{"id":"<task id>","position":"cover|slip|wicketkeeper|deep|gully",
-  "subrepo":"<dir or empty>","brief":"...","acceptance":["..."]}],
+  "subrepo":"<dir or empty>","brief":"...","acceptance":["..."],
+  "files":["paths (relative to the repo / sub-repo) this task will most likely change"]}],
  "new_tasks":[{"repo_key":"<repo key>","title":"...","priority":"P0|P1|P2",
   "subrepo":"","note":"...","for_task":"<id, linked-only repos>"}],
  "skipped":[{"id":"...","reason":"..."}],

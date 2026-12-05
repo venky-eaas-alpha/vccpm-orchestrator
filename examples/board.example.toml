@@ -17,6 +17,8 @@ notify                = "macos"   # macos | linux (notify-send) | none
 session_nice          = 10     # agent sessions (and their builds/tests) run at lower CPU priority
 check_retries         = 1      # Third Man: automatic fielder rounds when its change breaks a check
 check_timeout_min     = 10     # Third Man: time limit per check command
+fix_mediums           = true   # one automatic fix round for medium security findings before you review
+clash_wait_min        = 60     # a task waits up to this long for a running task on the same files
 approve_plan          = true   # captain's picks wait for your go (vccpm go / Dugout Start) before fielders bat
 
 # Optional per-role model override ("" = account default)
@@ -27,6 +29,8 @@ shortleg  = ""
 umpire3   = ""
 referee   = ""
 coach     = ""      # Coach (learning loop); e.g. "sonnet"
+squareleg = ""      # Square Leg (code-quality review)
+analyst   = ""      # Analyst docs; a cheaper model is usually fine here
 
 # ── Coach: the learning loop ─────────────────────────────────────────────────
 # Before each `play`, the Coach turns new evidence (Short Leg findings, umpire denials, your
