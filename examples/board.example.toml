@@ -15,6 +15,7 @@ captain_timeout_min   = 10
 stall_minutes         = 30     # umpire flags in-progress tasks with no activity
 notify                = "macos"   # macos | linux (notify-send) | none
 session_nice          = 10     # agent sessions (and their builds/tests) run at lower CPU priority
+isolate_sessions      = true   # Claude sessions ignore repo/profile hooks, settings, MCP servers and skills
 check_retries         = 1      # Third Man: automatic fielder rounds when its change breaks a check
 check_timeout_min     = 10     # Third Man: time limit per check command
 fix_mediums           = true   # one automatic fix round for medium security findings before you review

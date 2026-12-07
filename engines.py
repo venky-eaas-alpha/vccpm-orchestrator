@@ -66,10 +66,10 @@ def umpire_cmd(python: str, umpire: Path, env: dict, event: str) -> str:
 
 # ── command builders ───────────────────────────────────────────────────────────────────────────
 def build(engine: str, *, prompt: str, system_file: Path, cwd, acc: dict, model: str, allowed, denied,
-          add_dirs, readonly: bool, python: str, umpire: Path, vccpm_env: dict) -> tuple[list, dict, list]:
+          add_dirs, readonly: bool, python: str, umpire: Path, vccpm_env: dict, isolate: bool = True) -> tuple[list, dict, list]:
     """(argv, extra env, temp files to delete afterwards)."""
     if engine == "claude":
-        return _claude(prompt, system_file, model, allowed, denied, add_dirs, readonly, python, umpire)
+        return _claude(prompt, system_file, model, allowed, denied, add_dirs, readonly, python, umpire, isolate)
     role_text = Path(system_file).read_text()
     full = f"{role_text}\n\n---\n\n{prompt}"                # no system-prompt flag on these CLIs: prepend the role
     if engine == "codex":
@@ -77,7 +77,7 @@ def build(engine: str, *, prompt: str, system_file: Path, cwd, acc: dict, model:
     return _gemini(full, acc, model, add_dirs, readonly, python, umpire, vccpm_env)
 
 
-def _claude(prompt, system_file, model, allowed, denied, add_dirs, readonly, python, umpire):
+def _claude(prompt, system_file, model, allowed, denied, add_dirs, readonly, python, umpire, isolate=True):
     hook = f'"{python}" "{umpire}"'
     hooks = {ev: [{"matcher": "*", "hooks": [{"type": "command", "command": f"{hook} {ev}", "timeout": 30}]}]
              for ev in ("PreToolUse", "PostToolUse")}
@@ -87,6 +87,15 @@ def _claude(prompt, system_file, model, allowed, denied, add_dirs, readonly, pyt
            "--append-system-prompt-file", str(system_file),
            "--settings", json.dumps({"hooks": hooks}),
            "--permission-mode", "default" if readonly else "acceptEdits"]
+    if isolate:
+        # Same guardrails on every session: load NO user / project / local settings files (so a repo's or a
+        # profile's own hooks, permission rules and plugins never run inside a VCCPM session; only VCCPM's
+        # --settings above apply), no MCP servers (not the repo's, not the account's claude.ai connectors),
+        # no skills or slash commands. Verified on Claude Code 2.1: planted project Stop / prompt hooks stop
+        # firing, VCCPM's PreToolUse umpire still blocks. The repo's CLAUDE.md still loads (no flag short of
+        # --bare, which ignores subscription sign-ins).
+        cmd += ["--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers": {}}',
+                "--disable-slash-commands"]
     if allowed:
         cmd += ["--allowedTools", *allowed]
     if denied:

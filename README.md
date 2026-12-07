@@ -101,6 +101,13 @@ Gemini `BeforeTool` (a per-session system settings file, which outranks user and
 in its `workspace-write` / `read-only` sandbox. Engines without a blocking hook (e.g. Aider, OpenCode) are not
 supported, because VCCPM won't run an agent it can't referee.
 
+**Clean sessions (Claude).** A plain `claude -p` also loads the profile's and the repo's settings files (their hooks,
+permission rules, plugins), MCP servers (including a subscription's claude.ai connectors such as Gmail or Drive)
+and skills. A repo's own Stop hook, for example, would then run inside a VCCPM session. With
+`isolate_sessions = true` (the default) VCCPM starts Claude Code with `--setting-sources ""`,
+`--strict-mcp-config` and `--disable-slash-commands`, so only VCCPM's own hooks apply. The repo's `CLAUDE.md` is
+still read as project guidance; it can't override the umpire.
+
 Differences to know:
 - Subscription usage windows (the 80/90% alerts and the hold at `stop_at`) and pinned sign-in identity are read
   from Claude Code subscription accounts only. Codex and Gemini sessions still record tokens per session; any

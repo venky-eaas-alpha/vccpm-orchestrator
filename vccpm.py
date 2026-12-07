@@ -297,7 +297,8 @@ def _run_claude(b, p, role, prompt, cwd, system_file, task_id=None, allowed=None
     cmd, eng_env, temps = engines.build(
         eng, prompt=prompt, system_file=system_file, cwd=cwd, acc=acc,
         model=engines.model_for(b, acc, role, model_role), allowed=allowed, denied=denied, add_dirs=add_dirs,
-        readonly=readonly, python=sys.executable, umpire=HOME / "hooks" / "umpire.py", vccpm_env=vccpm_env)
+        readonly=readonly, python=sys.executable, umpire=HOME / "hooks" / "umpire.py", vccpm_env=vccpm_env,
+        isolate=bool(b["vccpm"].get("isolate_sessions", True)))
     env = account_env(b, account, {**vccpm_env, **eng_env})
     niceness = int((b.get("vccpm") or {}).get("session_nice", 10))   # keep the Mac responsive while agents build/test
     if niceness and shutil.which("nice"):
