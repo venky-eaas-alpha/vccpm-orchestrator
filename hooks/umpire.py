@@ -20,6 +20,11 @@ ROLE = os.environ.get("VCCPM_ROLE", "?")
 SCOPE = os.environ.get("VCCPM_SCOPE", "")          # allowed write root
 WRITE_ONLY = os.environ.get("VCCPM_WRITE_ONLY", "")  # e.g. "TODO.md"
 READONLY = os.environ.get("VCCPM_READONLY") == "1"
+try:
+    WRITE_GLOBS = json.loads(os.environ.get("VCCPM_WRITE_GLOBS") or "[]")   # role kit: where this role may write
+except ValueError:
+    WRITE_GLOBS = []
+SKILLS = {x for x in (os.environ.get("VCCPM_SKILLS") or "").split(",") if x}   # role kit: skills it may load
 
 DENY_BASH = [
     (r"\bgit\b[^|;&]*?\s(commit|push|merge|rebase|reset|clean|tag|am|cherry-pick|revert|filter-branch|filter-repo|update-ref|stash)\b",
@@ -196,10 +201,36 @@ def tool_paths(ti):
     return [x.strip() for x in paths if x and x.strip()]
 
 
+def in_role_scope(path):
+    """Does a path (inside the crease) match one of the role kit's write globs?"""
+    from pathlib import PurePosixPath
+    base = os.path.realpath(SCOPE or INP.get("cwd") or ".")
+    real = os.path.realpath(os.path.join(INP.get("cwd") or base, path))
+    rel = os.path.relpath(real, base).replace(os.sep, "/")
+    pp = PurePosixPath(rel)
+    for g in WRITE_GLOBS:
+        try:
+            if pp.full_match(g) or (g.startswith("**/") and pp.full_match(g[3:])):
+                return True
+        except AttributeError:                       # Python < 3.13: no full_match
+            import fnmatch
+            if fnmatch.fnmatch(rel, g) or fnmatch.fnmatch(rel, g[3:] if g.startswith("**/") else g):
+                return True
+    return False
+
+
 def pre_tool():
     ti = INP.get("tool_input") or {}
     if isinstance(ti, str):
         ti = {"command": ti}
+    if TOOL == "Skill":
+        name = str(ti.get("skill") or ti.get("name") or "")
+        base = name.split(":", 1)[-1]
+        if not (name.startswith(f"vccpm-{ROLE}-kit:") and base in SKILLS):
+            deny_retry(f"skill '{name}' is not part of this role's kit"
+                       + (f" (available: {', '.join(sorted(SKILLS))})" if SKILLS else " (this role has no skills)")
+                       + ". Do the work with the normal tools instead")
+        return
     if TOOL in SHELL_TOOLS:
         cmd = ti.get("command", "")
         if isinstance(cmd, list):
@@ -234,6 +265,10 @@ def pre_tool():
         for p in paths:
             if not inside_scope(p):
                 deny(f"writes must stay inside {SCOPE}")
+            if WRITE_GLOBS and not in_role_scope(p):
+                deny_retry(f"the {ROLE} role may only change its own kind of files, and '{p}' is outside it. Don't work "
+                           "around this: list the needed change in follow_ups and the captain will give it to the "
+                           "right fielder")
             if WRITE_ONLY and os.path.basename(p) != WRITE_ONLY:
                 deny(f"this role may only edit {WRITE_ONLY}")
 

@@ -81,6 +81,12 @@ refused, daily cap holds at 100% with an alert at 80%). **Not yet run with a rea
 the cost Claude Code reports at the end of each session, so a single long session can overshoot it; keep a spend
 limit on the Anthropic Console side as well.
 
+### Role kits
+Verified end to end with a real Gully session: a built-in `schedule` skill was refused, the kit's `docx` skill
+loaded. Limits: write scopes are checked on the file tools (Edit, Write, Codex patches, Gemini writes); a shell
+command that writes a file (`sed -i`, `>`) is only covered by the general rules and the fielder prompts. Skills load
+for Claude accounts only. Scopes are glob lists, so an unusual layout may need a `[roles.<role>] write` override.
+
 ### Session isolation
 - **Claude:** verified on Claude Code 2.1 with planted repo hooks, a planted MCP server and a CLAUDE.md: with
   `isolate_sessions` the repo's and profile's hooks no longer run, no MCP servers or connectors load, and VCCPM's

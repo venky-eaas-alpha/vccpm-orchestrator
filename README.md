@@ -294,6 +294,34 @@ Dugout is running (`curl -sI http://127.0.0.1:8787` on the computer).
 and kind; details load in the app over your tailnet. Push keys (VAPID) are generated into `.secrets/` on first use.
 Set `[dugout] vapid_sub` in `board.toml` to a `mailto:` you control (it identifies the sender to Apple and Google).
 
+## Role kits: per-agent scope and skills
+
+Every agent gets the same baseline (umpire laws, isolation, its own credentials, approval gates). On top, each role
+gets a **kit**: where it may write and which skills it loads. The umpire enforces the kit, so a misplaced change is
+refused with a message telling the fielder to hand it back to the captain.
+
+| Role | May write | Skills loaded |
+|---|---|---|
+| cover, slip | anything in its task workspace | none |
+| wicketkeeper (QA) | test files only (`tests/`, `*_test.*`, `*.test.*`, `*.spec.*`, `test_*.py`, test configs) | none |
+| deep (infra) | IaC, CI and deploy files (Terraform, Helm, k8s, Docker, workflows, `*.yaml`, `*.sh`, Makefile) | none |
+| gully (docs) | documentation (`*.md`, `docs/`, README, `.docx` / `.pdf` / `.pptx` / `.xlsx`, images) | docx, pdf, pptx, xlsx |
+| analyst | its team library only | docx, xlsx, pdf |
+| captain, scout, Short Leg, Square Leg, Third Umpire, coach, referee | nothing (read-only) | none |
+
+- Skills come from the account's own synced Claude skills, linked into a VCCPM-owned plugin per role
+  (`kits/<account>/<role>/`, git-ignored) and loaded with `--plugin-dir`. The account's other skills never load, and
+  the umpire refuses any skill outside the kit, including Claude Code's built-in ones such as `schedule`.
+  Computer use, browser control, deep research, memory import and the morning brief are never allowed.
+- Override a kit in `board.toml`, e.g.:
+  ```toml
+  [roles.gully]
+  skills = ["docx", "pdf"]                      # drop pptx / xlsx
+  [roles.wicketkeeper]
+  write  = ["**/tests/**", "**/*.test.ts"]      # globs relative to the task workspace
+  ```
+- Check it: `vccpm check-isolation` covers the baseline; a refused write or skill shows in `vccpm events <task>`.
+
 ## Quality pipeline (every fielder change)
 1. Fielder works in a crease with your `node_modules` / `.venv` linked in (installs are blocked), self-checks
    (diff, package checks, each acceptance criterion) and reports per-criterion evidence.

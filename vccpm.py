@@ -146,6 +146,80 @@ def account_env(b, account, extra=None):
     return env
 
 
+TEST_GLOBS = ["**/test/**", "**/tests/**", "**/__tests__/**", "**/spec/**", "**/testdata/**", "**/fixtures/**",
+              "**/*_test.*", "**/*.test.*", "**/*.spec.*", "**/test_*.py", "**/conftest.py", "**/jest.config.*",
+              "**/vitest.config.*", "**/pytest.ini", "**/.coveragerc", "**/*.snap"]
+DOC_GLOBS = ["**/*.md", "**/*.mdx", "**/*.rst", "**/*.adoc", "**/*.txt", "**/docs/**", "**/doc/**", "**/README*",
+             "**/CHANGELOG*", "**/*.docx", "**/*.pdf", "**/*.pptx", "**/*.xlsx", "**/*.csv", "**/*.png", "**/*.svg",
+             "**/mkdocs.yml", "**/docusaurus.config.*"]
+INFRA_GLOBS = ["**/*.tf", "**/*.tfvars", "**/*.hcl", "**/terraform/**", "**/helm/**", "**/charts/**", "**/k8s/**",
+               "**/kubernetes/**", "**/manifests/**", "**/deploy/**", "**/deployment/**", "**/infra/**",
+               "**/ansible/**", "**/*.j2", "**/*.yaml", "**/*.yml", "**/Dockerfile*", "**/*.dockerfile",
+               "**/docker-compose*", "**/.github/workflows/**", "**/.gitlab-ci.yml", "**/Jenkinsfile", "**/Makefile",
+               "**/*.sh", "**/*.md"]
+# Defaults; [roles.<role>] in board.toml overrides write / skills per role. Roles not listed may write anywhere in
+# their workspace (cover, slip) or are read-only by design (captain, reviewers, coach, referee, scout).
+ROLE_KITS = {
+    "wicketkeeper": {"label": "tests", "write": TEST_GLOBS},
+    "gully": {"label": "docs", "write": DOC_GLOBS, "skills": ["docx", "pdf", "pptx", "xlsx"]},
+    "deep": {"label": "infrastructure as code, CI and deploy files", "write": INFRA_GLOBS},
+    "analyst": {"label": "the team library", "skills": ["docx", "xlsx", "pdf"]},
+}
+NEVER_SKILLS = {"computer-use", "chrome-browser", "built-in-browser", "deep-research", "import-memory", "morning"}
+
+
+def role_kit(b, role):
+    kit = {**ROLE_KITS.get(role, {}), **((b.get("roles") or {}).get(role) or {})}
+    kit["skills"] = [x for x in (kit.get("skills") or []) if x not in NEVER_SKILLS]
+    return kit
+
+
+def kit_dir(b, account, role, skills):
+    """A VCCPM-owned Claude Code plugin holding exactly the role's skills, linked from the account's synced skills.
+    kits/ is runtime state (git-ignored). Returns (path or None, missing skill names)."""
+    if not skills:
+        return None, []
+    src_root = acc_home(account, b["accounts"][account]) / "skills" / "synced"
+    found, missing = {}, []
+    for name in skills:
+        hit = next((d for d in sorted(src_root.glob(f"*/{name}")) if (d / "SKILL.md").exists()), None)
+        if hit:
+            found[name] = hit
+        else:
+            missing.append(name)
+    if not found:
+        return None, missing
+    kit = HOME / "kits" / account / role
+    (kit / ".claude-plugin").mkdir(parents=True, exist_ok=True)
+    (kit / "skills").mkdir(exist_ok=True)
+    (kit / ".claude-plugin" / "plugin.json").write_text(json.dumps(
+        {"name": f"vccpm-{role}-kit", "version": "1.0.0", "description": f"VCCPM role kit for {role}"}))
+    for old in (kit / "skills").iterdir():
+        if old.name not in found:
+            old.unlink()
+    for name, src in found.items():
+        link = kit / "skills" / name
+        if link.is_symlink() and link.resolve() == src.resolve():
+            continue
+        if link.exists() or link.is_symlink():
+            link.unlink()
+        link.symlink_to(src)
+    return kit, missing
+
+
+def role_kit_note(b, role):
+    """What the session's own prompt says about its scope (the umpire enforces it)."""
+    kit = role_kit(b, role)
+    parts = []
+    if kit.get("write"):
+        parts.append(f"Your role may only change {kit.get('label') or 'its own kind of'} files in this workspace (the umpire "
+                     "blocks other writes). If the task needs a change outside that, do not work around it: put it in "
+                     "follow_ups so the captain gives it to the right fielder.")
+    if kit.get("skills"):
+        parts.append(f"Skills available to you: {', '.join(kit['skills'])} (use them through the Skill tool when they fit).")
+    return ("\n\nYOUR SCOPE: " + " ".join(parts) + "\n") if parts else ""
+
+
 def api_key_account(acc):
     """A Claude account billed through an Anthropic API key (pay as you go) rather than a subscription sign-in."""
     return engines.engine_of(acc) == "claude" and bool(acc.get("api_key_env"))
@@ -302,14 +376,22 @@ def _run_claude(b, p, role, prompt, cwd, system_file, task_id=None, allowed=None
             notify("Session refused (repo config)", f"{p['name']} {task_id or role}: {eng} config in the repo",
                    pkey, task_id, mobile=True, kind="wicket", body=f"{task_id or role}: repo {eng} config")
         return None, {"outcome": "refused", "reason": why}
+    kit = role_kit(b, role)
+    kdir = None
+    if eng == "claude" and kit.get("skills"):
+        kdir, missing = kit_dir(b, account, role, kit["skills"])
+        if missing:
+            log_event(pkey, task_id, role, None, "kit_missing", f"skills not on account {account}: {', '.join(missing)}")
     vccpm_env = {"VCCPM_PROJECT": p["key"] if p else "series", "VCCPM_TASK": task_id or "",
                  "VCCPM_ROLE": role, "VCCPM_SCOPE": str(scope), "VCCPM_WRITE_ONLY": write_only,
-                 "VCCPM_READONLY": "1" if readonly else "0"}
+                 "VCCPM_READONLY": "1" if readonly else "0",
+                 "VCCPM_WRITE_GLOBS": json.dumps(kit.get("write") or []),
+                 "VCCPM_SKILLS": ",".join(kit.get("skills") or []) if kdir else ""}
     cmd, eng_env, temps = engines.build(
         eng, prompt=prompt, system_file=system_file, cwd=cwd, acc=acc,
         model=engines.model_for(b, acc, role, model_role), allowed=allowed, denied=denied, add_dirs=add_dirs,
         readonly=readonly, python=sys.executable, umpire=HOME / "hooks" / "umpire.py", vccpm_env=vccpm_env,
-        isolate=bool(b["vccpm"].get("isolate_sessions", True)))
+        isolate=bool(b["vccpm"].get("isolate_sessions", True)), kit=kdir)
     env = account_env(b, account, {**vccpm_env, **eng_env})
     niceness = int((b.get("vccpm") or {}).get("session_nice", 10))   # keep the Mac responsive while agents build/test
     if niceness and shutil.which("nice"):
@@ -795,6 +877,7 @@ def fielder_bat(b, p, tid):
               + (f"\nPrevious attempt feedback:\n{t['report']}\n" if t.get("report") and t["attempts"] else "")
               + fix_list(tid)
               + CHECKS_NOTE
+              + role_kit_note(b, pos)
               + pitch_for(p["key"], t["repo"], t.get("subrepo"))
               + coach.lessons_for(p["key"], pos, t["repo"]))
     out, meta = run_claude(b, p, pos, prompt, wd, ROLES / "fielders" / f"{pos}.md", task_id=tid,
