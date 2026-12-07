@@ -588,7 +588,8 @@ class Handler(BaseHTTPRequestHandler):
     def static(self, path):
         name = "index.html" if path in ("", "/") else path.lstrip("/")
         f = (STATIC / name).resolve()
-        if not str(f).startswith(str(STATIC.resolve())) or not f.is_file():
+        # is_relative_to, not a string-prefix test: "…/dugout.log" starts with "…/dugout" but is outside the app folder
+        if not f.is_relative_to(STATIC.resolve()) or not f.is_file():
             return self.send(404, {"error": "not found"})
         extra = {"Service-Worker-Allowed": "/"} if name == "sw.js" else None
         self.send(200, f.read_bytes(), TYPES.get(f.suffix, "application/octet-stream"), extra)
