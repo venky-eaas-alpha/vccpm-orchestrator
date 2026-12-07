@@ -742,6 +742,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve(port=8787):
+    vccpm.secure_state()                     # logs, scorebook and keys owner-only (the server also creates files)
     threading.Thread(target=resume_scheduler, daemon=True).start()
     threading.Thread(target=usage_refresher, daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)

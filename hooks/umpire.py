@@ -48,28 +48,127 @@ if READONLY:
     DENY_BASH.append((r"(?<![<>&\d])>{1,2}(?!&)\s*(?!/dev/null)\S|\btee\s|\bsed\s+-i|\bmv\s|\bcp\s|\brm\s|\btouch\s|\bmkdir\s|\bnpm\s+(i|install|ci)\b|\bpip\s+install",
                       "this role is read-only"))
 
-SENSITIVE_PARTS = {"PPKs", "Personal"}
-SENSITIVE_SUFFIX = (".pem", ".ppk", ".p12", ".pfx", ".keystore", ".jks", ".tfstate", ".tfstate.backup")
-SENSITIVE_NAMES = {"id_rsa", "id_ed25519", "id_ecdsa", "credentials.json", "credentials", ".netrc", ".pgpass"}
+SENSITIVE_SUFFIX = (".pem", ".ppk", ".p12", ".pfx", ".keystore", ".jks", ".kdbx", ".tfstate", ".tfstate.backup")
+SENSITIVE_NAMES = {"id_rsa", "id_dsa", "id_ed25519", "id_ecdsa", "credentials.json", "credentials", ".netrc", ".pgpass",
+                   ".git-credentials", ".vault-token", ".htpasswd"}
 ENV_OK = ("example", "sample", "template", "dist")
+
+# Places no session may read, whatever the repo. Home-relative; the owner adds more in board.toml [guard] protected
+# and per team (`protected = [...]` in the team file); VCCPM passes those, its own private state and the other teams'
+# repos in VCCPM_PROTECTED. The session's own workspace, repos and kit come in VCCPM_READ_OK.
+HOME_PROTECTED = [
+    ".ssh", ".gnupg", ".aws", ".azure", ".config/gcloud", ".kube", ".docker", ".oci", ".terraform.d", ".vault-token",
+    ".config/gh", ".config/hub", ".config/glab-cli", ".git-credentials", ".netrc", ".npmrc", ".pypirc", ".pgpass",
+    ".my.cnf", ".password-store", ".config/op", ".local/share/keyrings", ".config/rclone",
+    ".bash_history", ".zsh_history", ".zhistory", ".python_history", ".node_repl_history", ".psql_history",
+    ".mysql_history", ".sqlite_history", ".lesshst", ".viminfo", ".local/share/fish/fish_history",
+    ".bashrc", ".bash_profile", ".profile", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".config/fish",
+    ".claude", ".claude.json", ".claude-accounts", ".vccpm-accounts", ".codex", ".gemini",
+    ".mozilla", ".thunderbird", ".config/google-chrome", ".config/chromium", ".config/BraveSoftware",
+    "Library/Keychains", "Library/Messages", "Library/Mail", "Library/Cookies", "Library/Safari", "Library/Accounts",
+    "Library/Containers", "Library/Group Containers", "Library/Application Support/com.apple.TCC",
+    "Library/Application Support/Google", "Library/Application Support/Firefox",
+    "Library/Application Support/BraveSoftware", "Library/Application Support/Microsoft Edge",
+    "Library/Application Support/Claude", "Library/Application Support/Slack", "Library/Application Support/AddressBook",
+    "Library/Calendars",
+]
+USER_HOME = os.path.realpath(os.environ.get("VCCPM_USER_HOME") or os.path.expanduser("~"))
+try:
+    EXTRA_PROTECTED = [str(x) for x in json.loads(os.environ.get("VCCPM_PROTECTED") or "[]")]
+except ValueError:
+    EXTRA_PROTECTED = []
+READ_OK = [os.path.realpath(x) for x in (os.environ.get("VCCPM_READ_OK") or "").split(os.pathsep) if x]
+READ_OK_GLOBS = [x for x in (os.environ.get("VCCPM_READ_OK_GLOBS") or "").split(os.pathsep) if x]
+
+
+def _is_path_entry(x):
+    return x.startswith(("~", "/", "$HOME", "${HOME}"))
+
+
+def _expand(p):
+    p = p.strip().strip("\"'`")
+    p = re.sub(r"^\$\{?HOME\}?(?=/|$)", "~", p)
+    return USER_HOME + p[1:] if p == "~" or p.startswith("~/") else os.path.expanduser(p)
+
+
+PROTECTED_ROOTS = sorted({os.path.realpath(os.path.join(USER_HOME, x)) for x in HOME_PROTECTED}
+                         | {os.path.realpath(_expand(x)) for x in EXTRA_PROTECTED if _is_path_entry(x)})
+PATTERNS = [x for x in EXTRA_PROTECTED if not _is_path_entry(x)]
+
+
+def _under(path, root):
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def pattern_hit(path):
+    """A name / glob / dir/sub pattern from the config matching consecutive components of the path."""
+    import fnmatch
+    parts = [x.lower() for x in re.split(r"[\\/]+", path) if x]
+    for pat in PATTERNS:
+        segs = [x.lower() for x in pat.strip("/").split("/") if x]
+        for i in range(len(parts) - len(segs) + 1):
+            if segs and all(fnmatch.fnmatchcase(parts[i + j], segs[j]) for j in range(len(segs))):
+                return pat
+    return None
+
+
+def set_patterns(patterns):
+    """For VCCPM itself (workspace seeding): the same name patterns the sessions get."""
+    PATTERNS[:] = [x for x in patterns if not _is_path_entry(x)]
 
 
 def sensitive(path_like: str) -> bool:
     p = path_like.strip().strip("\"'")
     if not p:
         return False
-    parts = re.split(r"[\\/]", p)
-    base = parts[-1]
-    low = base.lower()
-    if any(part in SENSITIVE_PARTS for part in parts):
-        return True
+    low = re.split(r"[\\/]", p)[-1].lower()
     if low.endswith(SENSITIVE_SUFFIX) or low in SENSITIVE_NAMES:
-        return True
-    if low.endswith("details.txt") or low.startswith("keys to share"):
         return True
     if low == ".env" or (low.startswith(".env.") and not low.endswith(ENV_OK)):
         return True
-    return False
+    return bool(pattern_hit(p))
+
+
+def _readable(cand):
+    """True when the session's own folders (or an allowed glob) are a closer match than any protected root."""
+    import fnmatch
+    root = max((r for r in PROTECTED_ROOTS if _under(cand, r)), key=len, default="")
+    if not root:
+        return True
+    ok = max((r for r in READ_OK if _under(cand, r)), key=len, default="")
+    return len(ok) >= len(root) or any(fnmatch.fnmatchcase(cand, g) for g in READ_OK_GLOBS)
+
+
+def protected(piece, cwd=None, search=False, shell=False):
+    """Why a path may not be read (None = fine). search=True: also refuse a folder that CONTAINS protected data,
+    because a recursive search or copy of it would read that data too. shell=True: the piece is a word of a command,
+    so name patterns only count when it is a real path (`grep Personal notes.md` is fine)."""
+    raw = _expand(piece)
+    if not raw or "\n" in raw:
+        return None
+    base = cwd or os.getcwd()
+    hit = pattern_hit(raw)
+    if hit and (not shell or os.path.lexists(os.path.join(base, raw))):
+        return f"'{piece}' matches the protected pattern '{hit}'"
+    try:
+        cands = {os.path.abspath(os.path.join(base, raw)), os.path.realpath(os.path.join(base, raw))}
+    except (OSError, ValueError):
+        return None
+    for cand in cands:
+        if not _readable(cand):
+            return f"'{piece}' is in a protected location"
+        if pattern_hit(cand) and os.path.lexists(cand) and not any(_under(r, cand) for r in READ_OK):
+            return f"'{piece}' resolves into a protected location"
+        if search and os.path.isdir(cand):
+            inside = [r for r in PROTECTED_ROOTS if _under(r, cand) and r != cand and not _readable(r)]
+            if inside:
+                return f"'{piece}' contains protected data ({inside[0]}); search or copy a narrower folder"
+    rel = os.path.normpath(raw)          # `cd ~ && cat .kube/config`: a home path written relative to a home cwd
+    if not os.path.isabs(rel) and not os.path.lexists(os.path.join(base, rel)):
+        for r in HOME_PROTECTED:
+            if rel == r or rel.startswith(r + "/"):
+                return f"'{piece}' looks like the protected ~/{r}"
+    return None
 
 
 def deny(reason):
@@ -186,6 +285,10 @@ def linked_deps(cwd):
 # The same laws for every engine: tool and event names differ per CLI.
 SHELL_TOOLS = {"Bash", "run_shell_command", "shell", "exec_command", "local_shell"}
 WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit", "write_file", "replace", "apply_patch", "edit"}
+SEARCH_TOOLS = {"Grep", "Glob", "LS", "glob", "search_file_content", "list_directory", "grep_search"}
+SEARCHERS = re.compile(r"(^|[\s;&|(/])(grep|egrep|fgrep|rg|ag|ack|find|fd|tar|zip|7z|rsync|cp|ditto|du|tree|ls\s+-[a-zA-Z]*R)\b")
+HOME_REF = re.compile(r"(?:(?<![\w.~-])~|\$HOME|\$\{HOME\}|" + re.escape(USER_HOME) + r")(?=/|$|[\s'\"`;|&)])"
+                      r"(?:/[^\s'\"`;|&()<>,]*)?")
 EVENTS = {"BeforeTool": "PreToolUse", "AfterTool": "PostToolUse", "AfterAgent": "Stop", "SessionEnd": "Stop"}
 PATCH_FILE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.M)
 
@@ -248,17 +351,35 @@ def pre_tool():
             toks = shlex.split(cmd, posix=True)
         except ValueError:
             toks = cmd.split()
+        cwd = INP.get("cwd")
+        search = bool(SEARCHERS.search(cmd))
         for t in toks:                         # only real files count — a key named "x.pem" in text is fine
             for piece in re.split(r"[=:,]", t):
-                if sensitive(piece) and existing(piece, INP.get("cwd")):
+                if sensitive(piece) and existing(piece, cwd):
                     deny(f"'{piece}' is a protected secret file")
+                why = protected(piece, cwd, search, shell=True) if piece.strip() and not piece.startswith("-") else None
+                if why:
+                    deny(why)
+        for m in HOME_REF.finditer(cmd):       # ~/… or $HOME/… inside quoted code (python -c, node -e …)
+            why = protected(m.group(0), cwd, search, shell=True)
+            if why:
+                deny(why)
         return
     paths = tool_paths(ti)
     if TOOL == "Glob" and ti.get("pattern"):
         paths.append(ti["pattern"])
+    if TOOL in ("Glob", "glob") and ti.get("pattern") and ti.get("path"):
+        paths.append(os.path.join(str(ti["path"]), str(ti["pattern"])))
     for p in paths:
         if sensitive(p):
             deny(f"'{p}' is a protected secret file")
+        why = protected(p, INP.get("cwd"), search=TOOL in SEARCH_TOOLS)
+        if why:
+            deny(why)
+    if TOOL in SEARCH_TOOLS and not paths:  # a search with no path runs in the session's cwd
+        why = protected(INP.get("cwd") or ".", INP.get("cwd"), search=True)
+        if why:
+            deny(why)
     if TOOL in WRITE_TOOLS:
         if READONLY:
             deny("this role is read-only")

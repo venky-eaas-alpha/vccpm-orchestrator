@@ -47,6 +47,12 @@ _Last reviewed: 2026-12-05_
 - `vccpm analyse` could skip the security document when only the findings had changed; security and status are now
   always refreshed.
 - The umpire missed cloud CLIs, ssh and sudo inside quoted commands such as `bash -lc 'aws …'`.
+- (2026-12-07) The Dugout's static-file handler used a string-prefix path check, so `/../dugout.log` and
+  `/../dugout.py` were served without pairing to anyone who could reach the Dugout URL (on a Tailscale setup, your
+  own tailnet devices). It now resolves the path and requires it to be inside the app folder.
+- (2026-12-07) Agent sessions inherited every environment variable of the shell or service that started VCCPM
+  (including SSH agent sockets and tokens), and could read home credential stores and other teams' repositories.
+  Both are now guarded (README → What agent sessions can't see).
 
 ## Engines other than Claude Code
 
@@ -100,6 +106,19 @@ for Claude accounts only. Scopes are glob lists, so an unusual layout may need a
 - **Gemini (unverified, guarded):** VCCPM's per-session system settings take precedence, but a repo's
   `.gemini/settings.json` could add hooks or MCP servers alongside VCCPM's. VCCPM **refuses** a Gemini session when
   that file defines `hooks` or `mcpServers` (other settings are fine).
+
+### Secret and personal-data guard
+Verified with `vccpm check-isolation` (a planted secret variable and a planted protected file, both kept out of a
+real Claude session; with the variable deliberately let through, the check fails) and umpire unit tests. Limits:
+- The umpire inspects tool calls; it is not an OS sandbox. It resolves `~`, `$HOME`, symlinks, `cd ~ && cat
+  .kube/config` and home paths inside quoted code, but a command that builds a path at runtime (string
+  concatenation, base64) could still read a protected file. Report such bypasses (SECURITY.md).
+- Codex hooks only see shell commands; Gemini file tools are covered by name. The guard is verified for Claude only.
+- Commands that read many files without being "searches" (e.g. a script walking `..`) are only covered when a
+  protected path appears in the command.
+- `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set for agent sessions, not for `vccpm login`, so sign-in and
+  skill sync behave as usual. Not yet observed over a long period: whether it changes anything else in headless runs.
+- Proxy variables are passed through even when they carry a password (sessions need them to reach the model).
 
 ### Features that work with Claude subscription accounts only
 - Subscription usage windows (5-hour / weekly), the 80/90% alerts, the hold at `stop_at` and auto-resume after a

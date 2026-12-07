@@ -141,18 +141,20 @@ def failure_ids(out: str, wd: str) -> set[str]:
     return ids
 
 
-def run(items: list[dict], wd: Path, timeout_min: int = 10, nice: int = 10) -> list[dict]:
+def run(items: list[dict], wd: Path, timeout_min: int = 10, nice: int = 10, env: dict | None = None) -> list[dict]:
+    """env: the base environment (VCCPM passes the session one, without secrets: tests run the fielder's code)."""
+    base = dict(os.environ if env is None else env)
     res = []
     for it in items:
         if not it.get("cmd"):
             res.append({**it, "ok": None, "ids": [], "tail": it.get("skip", "")})
             continue
-        env = {**os.environ, "CI": "1", "FORCE_COLOR": "0", "NO_COLOR": "1"}
+        cenv = {**base, "CI": "1", "FORCE_COLOR": "0", "NO_COLOR": "1"}
         for k, v in (it.get("env") or {}).items():
-            env[k] = f"{v}:{env[k]}" if k == "PYTHONPATH" and env.get(k) else v
+            cenv[k] = f"{v}:{cenv[k]}" if k == "PYTHONPATH" and cenv.get(k) else v
         cmd = f"nice -n {nice} sh -c {sh_quote(it['cmd'])}" if nice else it["cmd"]
         try:
-            r = subprocess.run(cmd, shell=True, cwd=wd / it["pkg"], env=env, capture_output=True, text=True,
+            r = subprocess.run(cmd, shell=True, cwd=wd / it["pkg"], env=cenv, capture_output=True, text=True,
                                timeout=timeout_min * 60)
             out, code = (r.stdout or "") + (r.stderr or ""), r.returncode
         except subprocess.TimeoutExpired as e:
