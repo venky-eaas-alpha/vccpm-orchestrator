@@ -86,11 +86,14 @@ limit on the Anthropic Console side as well.
   `isolate_sessions` the repo's and profile's hooks no longer run, no MCP servers or connectors load, and VCCPM's
   umpire still blocks. The repo's `CLAUDE.md` still loads; the only switch that skips it (`--bare`) also ignores
   subscription sign-ins.
-- **Codex (unverified):** VCCPM passes `--dangerously-bypass-hook-trust` so its own inline hooks run. That may also
-  let hooks from a repo's `.codex/hooks.json` or `.codex/config.toml` run without the usual trust prompt, and the
-  account's `config.toml` (MCP servers, profiles) is loaded. Check a repo for `.codex/` before running Codex on it.
-- **Gemini (unverified):** VCCPM's per-session system settings take precedence, but a repo's `.gemini/settings.json`
-  may still add its own hooks or MCP servers alongside VCCPM's. Check a repo for `.gemini/` before running Gemini on it.
+- **Codex (unverified, guarded):** VCCPM passes `--dangerously-bypass-hook-trust` so its own inline hooks run. That
+  could also let hooks from a repo's `.codex/hooks.json` or `.codex/config.toml` run without the usual trust prompt.
+  Until this is verified, VCCPM **refuses** to start a Codex session when the workspace (or a parent up to the git
+  root) has either file; the task is marked blocked with the file named. The account's own `config.toml` (MCP
+  servers, profiles) still loads: keep that profile minimal.
+- **Gemini (unverified, guarded):** VCCPM's per-session system settings take precedence, but a repo's
+  `.gemini/settings.json` could add hooks or MCP servers alongside VCCPM's. VCCPM **refuses** a Gemini session when
+  that file defines `hooks` or `mcpServers` (other settings are fine).
 
 ### Features that work with Claude subscription accounts only
 - Subscription usage windows (5-hour / weekly), the 80/90% alerts, the hold at `stop_at` and auto-resume after a

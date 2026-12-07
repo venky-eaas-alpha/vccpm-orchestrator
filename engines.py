@@ -67,6 +67,34 @@ def umpire_cmd(python: str, umpire: Path, env: dict, event: str) -> str:
     return f"env {pairs} {shlex.quote(python)} {shlex.quote(str(umpire))} {event}"
 
 
+# ── repo config the engine would load on its own (isolation not verified for codex / gemini) ──────────────
+def repo_config_risk(engine: str, dirs) -> list[str]:
+    """Files in the session's directories (and their parents up to the git root) through which a repo could add its
+    own hooks or MCP servers to a Codex / Gemini session. Claude is isolated by flags, so it returns nothing there."""
+    if engine not in ("codex", "gemini"):
+        return []
+    found = []
+    for d in dirs:
+        p = Path(d).resolve()
+        for cur in [p, *p.parents]:
+            if engine == "codex":
+                for f in (cur / ".codex" / "hooks.json", cur / ".codex" / "config.toml"):
+                    if f.is_file():
+                        found.append(str(f))
+            else:
+                f = cur / ".gemini" / "settings.json"
+                if f.is_file():
+                    try:
+                        cfg = json.loads(f.read_text() or "{}")
+                    except ValueError:
+                        cfg = {"unreadable": True}
+                    if any(k in cfg for k in ("hooks", "mcpServers", "unreadable")):
+                        found.append(str(f))
+            if (cur / ".git").exists():          # the project root: Codex / Gemini stop looking here too
+                break
+    return sorted(set(found))
+
+
 # ── command builders ───────────────────────────────────────────────────────────────────────────
 def build(engine: str, *, prompt: str, system_file: Path, cwd, acc: dict, model: str, allowed, denied,
           add_dirs, readonly: bool, python: str, umpire: Path, vccpm_env: dict, isolate: bool = True) -> tuple[list, dict, list]:

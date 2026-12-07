@@ -291,6 +291,17 @@ def _run_claude(b, p, role, prompt, cwd, system_file, task_id=None, allowed=None
             return None, {"outcome": "stalled", "reason": why}
     acc = b["accounts"][account]
     eng = engines.engine_of(acc)
+    risky = engines.repo_config_risk(eng, [cwd, *add_dirs])
+    if risky:
+        why = (f"{eng} session refused: the repo has its own {eng} config that could add hooks or MCP servers, and "
+               f"VCCPM's isolation for {eng} is not verified yet: {', '.join(risky)}. Remove or move it, or run this "
+               f"team on a Claude account (`vccpm team account {pkey} <account>`).")
+        log_event(pkey, task_id, role, None, "refused", why)
+        say(f"  ✋ {why}")
+        if p:
+            notify("Session refused (repo config)", f"{p['name']} {task_id or role}: {eng} config in the repo",
+                   pkey, task_id, mobile=True, kind="wicket", body=f"{task_id or role}: repo {eng} config")
+        return None, {"outcome": "refused", "reason": why}
     vccpm_env = {"VCCPM_PROJECT": p["key"] if p else "series", "VCCPM_TASK": task_id or "",
                  "VCCPM_ROLE": role, "VCCPM_SCOPE": str(scope), "VCCPM_WRITE_ONLY": write_only,
                  "VCCPM_READONLY": "1" if readonly else "0"}
@@ -794,6 +805,10 @@ def fielder_bat(b, p, tid):
         set_task(tid, status="planned", attempts=t["attempts"] or 0)
         todo_mark(b, p, t, "pending", "—")
         say(f"  ⏸ {tid}: not started — {meta['reason']}")
+        return
+    if meta["outcome"] == "refused":
+        set_task(tid, status="blocked", report=json.dumps({"status": "blocked", "blocker": meta["reason"]}))
+        todo_mark(b, p, t, "blocked", f"vccpm/{pos}")
         return
     if meta["outcome"] == "timeout":
         set_task(tid, status="retired_hurt")
