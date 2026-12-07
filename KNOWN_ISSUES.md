@@ -81,6 +81,17 @@ refused, daily cap holds at 100% with an alert at 80%). **Not yet run with a rea
 the cost Claude Code reports at the end of each session, so a single long session can overshoot it; keep a spend
 limit on the Anthropic Console side as well.
 
+### Session isolation
+- **Claude:** verified on Claude Code 2.1 with planted repo hooks, a planted MCP server and a CLAUDE.md: with
+  `isolate_sessions` the repo's and profile's hooks no longer run, no MCP servers or connectors load, and VCCPM's
+  umpire still blocks. The repo's `CLAUDE.md` still loads; the only switch that skips it (`--bare`) also ignores
+  subscription sign-ins.
+- **Codex (unverified):** VCCPM passes `--dangerously-bypass-hook-trust` so its own inline hooks run. That may also
+  let hooks from a repo's `.codex/hooks.json` or `.codex/config.toml` run without the usual trust prompt, and the
+  account's `config.toml` (MCP servers, profiles) is loaded. Check a repo for `.codex/` before running Codex on it.
+- **Gemini (unverified):** VCCPM's per-session system settings take precedence, but a repo's `.gemini/settings.json`
+  may still add its own hooks or MCP servers alongside VCCPM's. Check a repo for `.gemini/` before running Gemini on it.
+
 ### Features that work with Claude subscription accounts only
 - Subscription usage windows (5-hour / weekly), the 80/90% alerts, the hold at `stop_at` and auto-resume after a
   reset come from Claude Code's rate-limit events. Codex and Gemini accounts are never held for usage.

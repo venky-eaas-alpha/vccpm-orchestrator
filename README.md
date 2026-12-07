@@ -101,6 +101,17 @@ Gemini `BeforeTool` (a per-session system settings file, which outranks user and
 in its `workspace-write` / `read-only` sandbox. Engines without a blocking hook (e.g. Aider, OpenCode) are not
 supported, because VCCPM won't run an agent it can't referee.
 
+**Clean sessions (Claude).** A plain `claude -p` also loads the profile's and the repo's settings files (their hooks,
+permission rules, plugins), MCP servers (including a subscription's claude.ai connectors such as Gmail or Drive)
+and skills. A repo's own Stop hook, for example, would then run inside a VCCPM session. With
+`isolate_sessions = true` (the default) VCCPM starts Claude Code with `--setting-sources ""`,
+`--strict-mcp-config` and `--disable-slash-commands`, so only VCCPM's own hooks apply. The repo's `CLAUDE.md` is
+still read as project guidance; it can't override the umpire.
+Re-check it any time, for example after a Claude Code update: `vccpm check-isolation [account]` plants a repo
+with its own Stop / prompt hooks, an MCP server and a CLAUDE.md, runs one tiny session per Claude account through
+VCCPM's real settings, and passes only if the repo's hooks stayed out, no MCP servers or connectors were visible,
+and the umpire still blocked a `git push`.
+
 Differences to know:
 - Subscription usage windows (the 80/90% alerts and the hold at `stop_at`) and pinned sign-in identity are read
   from Claude Code subscription accounts only. Codex and Gemini sessions still record tokens per session; any
@@ -327,7 +338,7 @@ Around it:
 | Setup | `vccpm init` | create profile dirs, the scorebook and missing TODO.md files |
 | | `vccpm account add <name> [--engine claude\|codex\|gemini] [--provider ollama\|lmstudio] [--api-key-env VAR] [--max-daily-usd N] [--model M]` | add an account (`--api-key-env` on a Claude account = pay-as-you-go API key); `account list` / `account remove` |
 | | `vccpm login <account>` | sign the account's own profile in |
-| | `vccpm doctor` · `vccpm ping [team]` · `vccpm usage [--refresh]` | check setup · one tiny session per team · subscription usage (Claude) |
+| | `vccpm doctor` · `vccpm ping [team]` · `vccpm usage [--refresh]` · `vccpm check-isolation [account]` | check setup · one tiny session per team · subscription usage (Claude) · prove sessions keep repo hooks / MCP out |
 | Teams | `vccpm team add/remove/restore/list/account` | manage teams (see above) |
 | Backlog | `vccpm add <team> "title" [--priority P0\|P1\|P2] [--repo key] [--subrepo dir]` | add a task to a team's TODO.md |
 | | `vccpm scout <team>` · `vccpm sync` | captain proposes TODO items from the code · re-read TODO.md files |
