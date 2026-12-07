@@ -107,6 +107,8 @@ and skills. A repo's own Stop hook, for example, would then run inside a VCCPM s
 `isolate_sessions = true` (the default) VCCPM starts Claude Code with `--setting-sources ""`,
 `--strict-mcp-config` and `--disable-slash-commands`, so only VCCPM's own hooks apply. The repo's `CLAUDE.md` is
 still read as project guidance; it can't override the umpire.
+For Codex and Gemini this isolation isn't verified yet, so VCCPM refuses to start their sessions in a repo that has
+its own `.codex/hooks.json` / `.codex/config.toml`, or a `.gemini/settings.json` with hooks or MCP servers.
 Re-check it any time, for example after a Claude Code update: `vccpm check-isolation [account]` plants a repo
 with its own Stop / prompt hooks, an MCP server and a CLAUDE.md, runs one tiny session per Claude account through
 VCCPM's real settings, and passes only if the repo's hooks stayed out, no MCP servers or connectors were visible,
