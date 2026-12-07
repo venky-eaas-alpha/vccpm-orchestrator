@@ -18,7 +18,9 @@ Only the latest commit on `main` is supported. There are no maintained release b
 VCCPM runs coding agents against your repositories, so its safety rules matter as much as its code:
 
 - a way for an agent session to get round the umpire (`hooks/umpire.py`): committing, pushing, deploying, running
-  cloud CLIs, reading protected secret files, writing outside its task workspace;
+  cloud CLIs, reading protected secret files or locations (home credential stores, other teams' repositories,
+  VCCPM's own state), writing outside its task workspace;
+- a secret from your environment reaching an agent session or a Third Man test command;
 - anything that lets a change reach your repository without `vccpm approve`;
 - the Dugout phone app or the A2A endpoint accepting requests without a valid paired-device or bearer token, or
   being reachable beyond `127.0.0.1` without Tailscale;

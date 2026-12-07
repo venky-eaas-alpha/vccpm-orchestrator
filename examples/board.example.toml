@@ -93,3 +93,15 @@ refresh_minutes  = 10           # Dugout probes each account this often, and wit
 [dugout]
 vapid_sub = "mailto:dugout@vccpm.example.com"   # identifies the push sender to Apple/Google
 
+# ── Role kits (optional overrides; README → Role kits) ──────────────────────
+# [roles.gully]
+# skills = ["docx", "pdf", "pptx", "xlsx"]      # Claude skills the docs fielder loads
+# [roles.wicketkeeper]
+# write  = ["**/tests/**", "**/*.test.*", "**/*_test.*", "**/test_*.py"]   # where QA may write
+
+# ── What agent sessions can't see (README → What agent sessions can't see) ───
+[guard]
+protected = []          # extra paths ("~/x", "/abs/x") or names/globs ("Personal", "*details.txt") no session may read
+env_keep  = []          # env vars passed to sessions even though they look secret, e.g. ["NPM_TOKEN"]
+env_strip = []          # extra env var names / globs to withhold, e.g. ["MYCORP_*"]
+telemetry = false       # false: Claude sessions run with CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1

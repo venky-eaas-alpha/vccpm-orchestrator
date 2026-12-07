@@ -8,6 +8,7 @@ prefix  = "EX"              # task ids: EX-1a2b3c
 security_focus = """What Short Leg should look hardest at for this team, e.g. tenant isolation,
 authn/authz, secrets in repo or history, IaC misconfiguration, dependency vulnerabilities.
 """
+protected = []              # inside this team's repos: paths no session may read or copy, e.g. ["data-backup"]
 
 # One [[repos]] block per repository. Fielders always start from your local checkout,
 # including uncommitted work. TODO.md in each repo is the backlog.

@@ -294,6 +294,81 @@ Dugout is running (`curl -sI http://127.0.0.1:8787` on the computer).
 and kind; details load in the app over your tailnet. Push keys (VAPID) are generated into `.secrets/` on first use.
 Set `[dugout] vapid_sub` in `board.toml` to a `mailto:` you control (it identifies the sender to Apple and Google).
 
+## Role kits: per-agent scope and skills
+
+Every agent gets the same baseline (umpire laws, isolation, its own credentials, approval gates). On top, each role
+gets a **kit**: where it may write and which skills it loads. The umpire enforces the kit, so a misplaced change is
+refused with a message telling the fielder to hand it back to the captain.
+
+| Role | May write | Skills loaded |
+|---|---|---|
+| cover, slip | anything in its task workspace | none |
+| wicketkeeper (QA) | test files only (`tests/`, `*_test.*`, `*.test.*`, `*.spec.*`, `test_*.py`, test configs) | none |
+| deep (infra) | IaC, CI and deploy files (Terraform, Helm, k8s, Docker, workflows, `*.yaml`, `*.sh`, Makefile) | none |
+| gully (docs) | documentation (`*.md`, `docs/`, README, `.docx` / `.pdf` / `.pptx` / `.xlsx`, images) | docx, pdf, pptx, xlsx |
+| analyst | its team library only | docx, xlsx, pdf |
+| captain, scout, Short Leg, Square Leg, Third Umpire, coach, referee | nothing (read-only) | none |
+
+- Skills come from the account's own synced Claude skills, linked into a VCCPM-owned plugin per role
+  (`kits/<account>/<role>/`, git-ignored) and loaded with `--plugin-dir`. The account's other skills never load, and
+  the umpire refuses any skill outside the kit, including Claude Code's built-in ones such as `schedule`.
+  Computer use, browser control, deep research, memory import and the morning brief are never allowed.
+- Override a kit in `board.toml`, e.g.:
+  ```toml
+  [roles.gully]
+  skills = ["docx", "pdf"]                      # drop pptx / xlsx
+  [roles.wicketkeeper]
+  write  = ["**/tests/**", "**/*.test.ts"]      # globs relative to the task workspace
+  ```
+- Check it: `vccpm check-isolation` covers the baseline; a refused write or skill shows in `vccpm events <task>`.
+
+## What agent sessions can't see (secrets, personal data, other teams)
+
+An agent session runs commands on your machine as you, so VCCPM limits what it can reach. All of this is on by
+default; `vccpm doctor` shows the current state and `vccpm check-isolation` tests it with a real session.
+
+- **Environment:** sessions (and Third Man's test commands) get your environment *minus* anything that looks like a
+  credential: names containing `TOKEN`, `SECRET`, `PASSWORD`, `API_KEY`, `AUTH`, `SESSION`, `CREDENTIAL`, …; cloud
+  and tool prefixes (`AWS_`, `AZURE_`, `GOOGLE_`, `GITHUB_`, `GH_`, `NPM_`, `VAULT_`, `CLAUDE_CODE_`, `ANTHROPIC_`,
+  `OPENAI_`, …); agent sockets (`SSH_AUTH_SOCK`, `GPG_AGENT_INFO`); and values shaped like keys or URLs with a
+  password. Only the account's own key (`api_key_env`) is added back. Proxy variables are kept.
+- **Files no session may read** (umpire-enforced on file tools, searches and shell commands):
+  - your home credential stores and histories: `~/.ssh`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.kube`,
+    `~/.docker`, `~/.gnupg`, `~/.config/gh`, `~/.git-credentials`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, shell rc
+    files and histories, `~/.claude*`, `~/.codex`, `~/.gemini`, browser profiles, and on macOS `Library/Keychains`,
+    `Messages`, `Mail`, `Cookies`, `Safari`, `Containers`, …;
+  - VCCPM's own private state: `board.toml`, the scorebook, logs, `jobs/`, `.secrets/`, `teams/`, other tasks'
+    workspaces and other teams' libraries;
+  - **other teams' repositories**: a session for one team can't read another team's code;
+  - secret-named files anywhere (`*.pem`, `*.key`-style keystores, `.env`, `id_rsa`, `credentials.json`, …);
+  - your own additions (below).
+  A search over a folder that *contains* protected data (`grep -r … ~`, Grep at a repo root holding a protected
+  dump) is refused too; the agent is told to search a narrower folder.
+- **Files:** VCCPM keeps its folder, scorebook, logs and account profiles owner-only (mode 700 / 600), and fixes them
+  on every run.
+- **Telemetry:** Claude sessions run with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (no usage telemetry or error
+  reports). Your prompts and code still go to the model provider: check each account's data-use setting (for
+  Claude: claude.ai → Settings → Privacy → "Help improve Claude"), and use a Team/Enterprise or API plan where your
+  client agreements require it.
+
+Configure it in `board.toml` and per team:
+
+```toml
+# board.toml
+[guard]
+protected = ["~/Documents/contracts", "*details.txt", "Personal"]   # extra paths / names no session may read
+env_keep  = ["NPM_TOKEN"]     # pass a secret-looking variable on purpose (e.g. a private registry for installs)
+env_strip = ["MYCORP_*"]      # withhold more variables
+telemetry = false             # true = let Claude sessions send telemetry
+
+# teams/<key>.toml
+protected = ["data-backup", "secrets/prod"]   # inside this team's repos: never read, never copied into workspaces
+```
+
+Entries starting with `~` or `/` are paths; a bare name or glob matches any path component (`Personal`,
+`*details.txt`); `dir/sub` matches those components in a row. Team entries are also left out of sandbox workspaces.
+The umpire is a rule checker, not an OS sandbox: see [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
+
 ## Quality pipeline (every fielder change)
 1. Fielder works in a crease with your `node_modules` / `.venv` linked in (installs are blocked), self-checks
    (diff, package checks, each acceptance criterion) and reports per-criterion evidence.
