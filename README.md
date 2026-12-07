@@ -111,6 +111,8 @@ Re-check it any time, for example after a Claude Code update: `vccpm check-isola
 with its own Stop / prompt hooks, an MCP server and a CLAUDE.md, runs one tiny session per Claude account through
 VCCPM's real settings, and passes only if the repo's hooks stayed out, no MCP servers or connectors were visible,
 and the umpire still blocked a `git push`.
+`vccpm doctor` also audits the code: every model session must start through `engines.py` (umpire hooks + isolation
+flags), so a new feature can't quietly launch an agent without the shared guardrails.
 
 Differences to know:
 - Subscription usage windows (the 80/90% alerts and the hold at `stop_at`) and pinned sign-in identity are read
