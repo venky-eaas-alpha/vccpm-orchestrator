@@ -38,6 +38,9 @@ import tempfile
 from pathlib import Path
 
 DEFAULT_HOME = {"claude": "~/.claude", "codex": "~/.codex", "gemini": "~"}
+# Claude Code: load no user / project / local settings files, no MCP servers, no skills (see _claude)
+ISOLATION_FLAGS = ["--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers": {}}',
+                   "--disable-slash-commands"]
 BINARY = {"claude": "claude", "codex": "codex", "gemini": "gemini"}
 KEY_ENV = {"claude": "ANTHROPIC_API_KEY", "codex": "CODEX_API_KEY", "gemini": "GEMINI_API_KEY"}  # where api_key_env goes
 
@@ -94,8 +97,7 @@ def _claude(prompt, system_file, model, allowed, denied, add_dirs, readonly, pyt
         # no skills or slash commands. Verified on Claude Code 2.1: planted project Stop / prompt hooks stop
         # firing, VCCPM's PreToolUse umpire still blocks. The repo's CLAUDE.md still loads (no flag short of
         # --bare, which ignores subscription sign-ins).
-        cmd += ["--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers": {}}',
-                "--disable-slash-commands"]
+        cmd += ISOLATION_FLAGS
     if allowed:
         cmd += ["--allowedTools", *allowed]
     if denied:

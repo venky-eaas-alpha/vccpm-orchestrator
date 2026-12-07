@@ -1196,8 +1196,28 @@ def cmd_ping(a):
         say(f"{'✓' if ok else '✗'} {p['name']:<14} account={p['account']:<12} {'' if ok else (out or '')[:200]}")
 
 
+def session_launch_audit():
+    """Every model session must start through engines.py (umpire hooks + isolation). Any other `claude -p` in the
+    code must at least carry engines.ISOLATION_FLAGS. Returns the offending file:line list."""
+    bad = []
+    for f in ("vccpm.py", "dugout.py", "a2a.py", "coach.py", "stack.py", "checks.py", "push.py", "todo.py"):
+        path = HOME / f
+        if not path.exists():
+            continue
+        lines = path.read_text().splitlines()
+        for i, line in enumerate(lines):
+            if re.search(r"""["']claude["']\s*,\s*["']-p["']""", line):
+                window = "\n".join(lines[i:i + 4])
+                if "ISOLATION_FLAGS" not in window:
+                    bad.append(f"{f}:{i + 1}")
+    return bad
+
+
 def cmd_doctor(a):
     b = board()
+    bad = session_launch_audit()
+    say("Session guardrails: " + ("✓ every model session starts through engines.py or carries the isolation flags"
+                                  if not bad else "✗ sessions started without the shared guardrails at " + ", ".join(bad)))
     say("Accounts:")
     for name, acc in b["accounts"].items():
         d = acc_home(name, acc)
@@ -2178,7 +2198,8 @@ def probe_account(b, account):
     if engines.engine_of(acc_cfg) != "claude" or api_key_account(acc_cfg):
         return None                          # API-key accounts have no usage windows; a probe would only cost money
     cmd = ["claude", "-p", "Reply with OK", "--output-format", "stream-json", "--verbose",
-           "--model", usage_cfg(b)["probe_model"], "--disallowedTools", "Bash", "Edit", "Write", "Read"]
+           "--model", usage_cfg(b)["probe_model"], "--disallowedTools", "Bash", "Edit", "Write", "Read",
+           *engines.ISOLATION_FLAGS]   # the usage probe gets the same clean session as every agent
     try:
         r = subprocess.run(cmd, cwd=HOME, env=account_env(b, account), capture_output=True, text=True, timeout=120)
     except subprocess.TimeoutExpired:
