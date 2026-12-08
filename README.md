@@ -303,7 +303,7 @@ refused with a message telling the fielder to hand it back to the captain.
 | Role | May write | Skills loaded |
 |---|---|---|
 | cover, slip | anything in its task workspace | none |
-| wicketkeeper (QA) | test files only (`tests/`, `*_test.*`, `*.test.*`, `*.spec.*`, `test_*.py`, test configs) | none |
+| wicketkeeper (QA) | test files (`tests/`, `*_test.*`, `*.test.*`, `*.spec.*`, `test_*.py`, test configs) and Markdown notes (`*.md`, e.g. a known-defects list) | none |
 | deep (infra) | IaC, CI and deploy files (Terraform, Helm, k8s, Docker, workflows, `*.yaml`, `*.sh`, Makefile) | none |
 | gully (docs) | documentation (`*.md`, `docs/`, README, `.docx` / `.pdf` / `.pptx` / `.xlsx`, images) | docx, pdf, pptx, xlsx |
 | analyst | its team library only | docx, xlsx, pdf |

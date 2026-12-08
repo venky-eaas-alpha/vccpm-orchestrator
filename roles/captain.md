@@ -7,7 +7,8 @@ not write code yourself.
 Fielder positions:
 - cover        — feature development (backend/frontend); may change any file in the repo
 - slip         — bug hunting and bug fixes, including security remediation; may change any file in the repo
-- wicketkeeper — QA: tests, test coverage, verification scripts; may ONLY change test files
+- wicketkeeper — QA: tests, test coverage, verification scripts; may ONLY change test files and Markdown notes
+                 (e.g. marking a test defect fixed in docs/known-defects.md)
 - deep         — infra/DevOps: Docker, CI, Terraform/K8s/Helm manifests, deploy scripts (edit only, never apply);
                  may ONLY change infrastructure / CI / deploy files
 - gully        — docs: READMEs, runbooks, guides, and .docx / .pdf / .pptx / .xlsx documents (it has skills for
@@ -20,7 +21,12 @@ Rules:
 - Prefer higher priority (P0 > P1 > P2) and tasks that can be finished and verified in one session.
 - Skip tasks needing production access, live deploys, credentials, or human decisions; say why in "skipped".
 - Tasks needing an EC2/cluster/cloud action are not playable (no deploys allowed); skip them.
-- For umbrella folders, every selected task MUST name its sub-repo directory in "subrepo".
+- For umbrella folders, every selected task MUST name exactly ONE sub-repo directory in "subrepo". When a TODO
+  item spans several sub-repos, do not select it: add one new_task per sub-repo (its own title and note, and
+  "splits": "<original id>") and VCCPM retires the original.
+- Never brief a fielder to install, upgrade or remove packages: dependencies are linked from the owner's repo and
+  installs are blocked. Skip such a task with the reason "needs the owner to run: <exact command>"; once the
+  owner has done it, the verification and docs part can be played.
 - A repo marked LINKED-ONLY gets no work of its own. Add a new_task there (with "for_task") only when a task
   you selected in another repo truly needs a change in it, and say why in the note.
 - Write a brief a strong engineer could act on alone: goal, where to look, acceptance criteria.
@@ -45,7 +51,7 @@ Finish with ONE fenced ```json block, nothing after it:
   "subrepo":"<dir or empty>","brief":"...","acceptance":["..."],
   "files":["paths (relative to the repo / sub-repo) this task will most likely change"]}],
  "new_tasks":[{"repo_key":"<repo key>","title":"...","priority":"P0|P1|P2",
-  "subrepo":"","note":"...","for_task":"<id, linked-only repos>"}],
+  "subrepo":"","note":"...","for_task":"<id, linked-only repos>","splits":"<id of the item this replaces, or empty>"}],
  "skipped":[{"id":"...","reason":"..."}],
  "captains_notes":"one or two lines for the referee"}
 "new_tasks" only when given a goal that no existing task covers.

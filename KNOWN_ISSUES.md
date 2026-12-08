@@ -47,6 +47,13 @@ _Last reviewed: 2026-12-05_
 - `vccpm analyse` could skip the security document when only the findings had changed; security and status are now
   always refreshed.
 - The umpire missed cloud CLIs, ssh and sudo inside quoted commands such as `bash -lc 'aws …'`.
+- (2026-12-08) A TODO item naming two sub-repos of an umbrella folder (`Repo: a, b`) was planned as one task and
+  only failed when it started ("umbrella task needs a valid sub-repo"), showing as a wicket. It is now refused at
+  planning time with a message, and the captain splits such items into one task per sub-repo (the original is
+  retired). The captain also no longer briefs package installs, which fielders can't do (dependencies are linked
+  from your repo); it skips them with the exact command for you to run.
+- (2026-12-08) The Wicketkeeper's tests-only scope refused the Markdown note (e.g. `docs/known-defects.md`) that
+  usually goes with a test fix; it may now change `*.md` as well.
 - (2026-12-07) The Dugout's static-file handler used a string-prefix path check, so `/../dugout.log` and
   `/../dugout.py` were served without pairing to anyone who could reach the Dugout URL (on a Tailscale setup, your
   own tailnet devices). It now resolves the path and requires it to be inside the app folder.

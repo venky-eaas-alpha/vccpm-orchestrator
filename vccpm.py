@@ -258,7 +258,7 @@ INFRA_GLOBS = ["**/*.tf", "**/*.tfvars", "**/*.hcl", "**/terraform/**", "**/helm
 # Defaults; [roles.<role>] in board.toml overrides write / skills per role. Roles not listed may write anywhere in
 # their workspace (cover, slip) or are read-only by design (captain, reviewers, coach, referee, scout).
 ROLE_KITS = {
-    "wicketkeeper": {"label": "tests", "write": TEST_GLOBS},
+    "wicketkeeper": {"label": "test files and Markdown notes", "write": [*TEST_GLOBS, "**/*.md"]},
     "gully": {"label": "docs", "write": DOC_GLOBS, "skills": ["docx", "pdf", "pptx", "xlsx"]},
     "deep": {"label": "infrastructure as code, CI and deploy files", "write": INFRA_GLOBS},
     "analyst": {"label": "the team library", "skills": ["docx", "xlsx", "pdf"]},
@@ -562,7 +562,7 @@ def sync(b, p, quiet=False):
                                  t["owner"], t["subrepo"], now(), now()))
                     continue
                 st = row["status"]
-                if td == "done" and st not in ("ready", "committed", "done"):
+                if td == "done" and st not in ("ready", "committed", "done", "retired"):
                     st = "done"                       # you finished it yourself
                 elif st in ("pending", "done") and td in ("pending", "done"):
                     st = td                           # follow your edits to TODO.md
@@ -1541,6 +1541,7 @@ def play_team(a, key):
     except Exception as e:  # coaching must never stop play
         say(f"  ✗ Coach skipped: {type(e).__name__}: {e}")
     plan = captain_plan(b, p, a.tasks, a.task or [], a.goal)
+    split_into = {}
     for nt in plan.get("new_tasks", []):
         r = next((x for x in p["repos"] if x["key"] == nt.get("repo_key")), None)
         if r and r["backlog"] == "linked":
@@ -1551,9 +1552,21 @@ def play_team(a, key):
                               nt.get("note", ""), for_task=nt["for_task"])
             say(f"  + linked task {tid} in {r['key']} (needed for {nt['for_task']})")
         elif r and r["todo_writable"]:
-            todo.append(r["path"] / "TODO.md", nt["title"], nt.get("priority", "P1"), nt.get("note", ""),
-                        nt.get("subrepo", ""))
-            say(f"  + new TODO in {r['key']}: {nt['title']}")
+            prio = nt.get("priority") if nt.get("priority") in ("P0", "P1", "P2") else "P1"
+            tid, _ = add_task(p["key"], nt["title"], prio, r["key"], nt.get("subrepo", ""), nt.get("note", ""))
+            say(f"  + new TODO {tid} in {r['key']}: {nt['title']}")
+            if nt.get("splits"):
+                split_into.setdefault(str(nt["splits"]), []).append(tid)
+    for orig, parts in split_into.items():
+        try:
+            ot = get_task(orig)
+        except SystemExit:
+            continue
+        if ot["project"] == p["key"] and ot["status"] == "pending":
+            set_task(ot["id"], status="retired", report=json.dumps({"split_into": parts}))
+            todo_mark(b, p, ot, "done", f"split → {', '.join(parts)}")
+            log_event(p["key"], ot["id"], "captain", None, "split", ", ".join(parts))
+            say(f"  ✂ {ot['id']} split into {', '.join(parts)}")
     if plan.get("new_tasks"):
         sync(b, p, quiet=True)
         if not plan.get("selected"):
@@ -1575,6 +1588,16 @@ def play_team(a, key):
             t = get_task(s["id"])
         except SystemExit as e:
             say(f"  ✗ captain picked unknown task {s.get('id')}: {e}")
+            continue
+        if t["status"] == "retired":                     # just split into per-sub-repo tasks
+            continue
+        r = repo_of(p, t["repo"])
+        sub = (s.get("subrepo") or t["subrepo"] or "").strip()
+        if r["mode"] == "umbrella" and (not sub or "," in sub or not (r["path"] / sub / ".git").exists()):
+            why = (f"needs exactly one sub-repo of {r['key']}, got '{sub or '(none)'}'"
+                   + ("; split it into one TODO item per sub-repo" if "," in sub else ""))
+            log_event(p["key"], t["id"], "captain", None, "plan_refused", why)
+            say(f"  ✗ {t['id']} not planned: {why}")
             continue
         pos = s.get("position") if s.get("position") in POSITIONS else "cover"
         brief = s.get("brief", "") + ("\nAcceptance:\n- " + "\n- ".join(s["acceptance"]) if s.get("acceptance") else "")
