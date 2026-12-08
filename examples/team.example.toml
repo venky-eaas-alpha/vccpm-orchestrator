@@ -18,6 +18,7 @@ key     = "app"
 path    = "~/code/example-app"
 mode    = "git"             # git worktree per task (seeded with your uncommitted changes)
 primary = true              # default repo for `vccpm add`
+# exclude = ["old-service"] # umbrella mode: sub-repos VCCPM ignores (no tasks, not readable by sessions)
 
 [[repos]]
 key  = "platform"

@@ -211,6 +211,7 @@ vccpm doctor && vccpm ping web  # setup check + one tiny session on the team's a
 | `primary = true` | default repo for `vccpm add` and for tasks other agents file |
 | `confirm_before_change = true` | fielders only write a proposal; you `vccpm confirm` before anything changes |
 | `todo_writable = false` | VCCPM never edits this repo's TODO.md |
+| `exclude = ["old-service"]` | umbrella only: sub-repos VCCPM leaves alone (TODO items ignored, never planned, not readable by sessions) |
 | `backlog = "linked"` | no backlog of its own; tasks exist only when another repo's task needs them (`vccpm add --for <task>`) |
 | `checks_auto = false` / `[repos.checks]` | turn off or override the Third Man's detected test / typecheck / lint commands (package dir → commands) |
 

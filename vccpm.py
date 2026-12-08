@@ -112,7 +112,12 @@ def project(b, key):
         r.setdefault("todo_writable", True)
         r.setdefault("confirm_before_change", False)
         r.setdefault("backlog", "todo")
+        r["exclude"] = [str(x).strip("/") for x in r.get("exclude") or []]   # umbrella sub-repos VCCPM leaves alone
     return p
+
+
+def excluded(r, subrepo):
+    return bool(subrepo) and str(subrepo).strip("/") in (r.get("exclude") or [])
 
 
 def repo_of(p, key):
@@ -193,6 +198,8 @@ def guard_env(b, p, read_ok, account=None):
     for key, other in (b.get("projects") or {}).items():
         if not p or key != p.get("key"):
             prot += [x for x in (str(xp(r["path"])) for r in other.get("repos") or [] if r.get("path")) if x not in mine]
+    for r in (p or {}).get("repos") or []:
+        prot += [str(Path(r["path"]) / x) for x in r.get("exclude") or []]
     for entry in (p or {}).get("protected") or []:
         if not umpire._is_path_entry(entry) and not any(c in entry for c in "*?["):
             for r in (p or {}).get("repos") or []:
@@ -552,6 +559,8 @@ def sync(b, p, quiet=False):
                 continue
             tpath = r["path"] / "TODO.md"
             for t in todo.parse(tpath, p["prefix"], r["key"]):
+                if excluded(r, t["subrepo"]):
+                    continue
                 seen += 1
                 row = con.execute("select status from tasks where id=?", (t["id"],)).fetchone()
                 td = t["todo_status"]
@@ -604,6 +613,8 @@ def prepare_crease(p, t):
     dest.parent.mkdir(parents=True, exist_ok=True)
     if r["mode"] in ("git", "umbrella"):
         src = r["path"] / t["subrepo"] if r["mode"] == "umbrella" else r["path"]
+        if excluded(r, t["subrepo"]):
+            raise RuntimeError(f"sub-repo {t['subrepo']} is excluded for {r['key']}")
         if r["mode"] == "umbrella" and (not t["subrepo"] or not (src / ".git").exists()):
             raise RuntimeError(f"umbrella task needs a valid sub-repo, got '{t['subrepo']}'")
         branch = f"vccpm/{t['id'].lower()}"
@@ -1593,6 +1604,10 @@ def play_team(a, key):
             continue
         r = repo_of(p, t["repo"])
         sub = (s.get("subrepo") or t["subrepo"] or "").strip()
+        if excluded(r, sub):
+            log_event(p["key"], t["id"], "captain", None, "plan_refused", f"sub-repo {sub} is excluded")
+            say(f"  ✗ {t['id']} not planned: sub-repo {sub} is excluded for {r['key']}")
+            continue
         if r["mode"] == "umbrella" and (not sub or "," in sub or not (r["path"] / sub / ".git").exists()):
             why = (f"needs exactly one sub-repo of {r['key']}, got '{sub or '(none)'}'"
                    + ("; split it into one TODO item per sub-repo" if "," in sub else ""))
@@ -1951,6 +1966,8 @@ def add_task(team, title, priority="P1", repo=None, subrepo="", note="", for_tas
     r = repo_of(p, repo) if repo else next((x for x in p["repos"] if x.get("primary")), p["repos"][0])
     if priority not in ("P0", "P1", "P2"):
         sys.exit("priority must be P0, P1 or P2")
+    if excluded(r, subrepo):
+        sys.exit(f"sub-repo {subrepo} is excluded for {r['key']} (exclude = [...] in the team file)")
     if r["backlog"] == "linked":
         if not for_task:
             sys.exit(f"{r['key']} only takes tasks that another task needs — pass the task it is for (--for <task id>)")
@@ -2517,7 +2534,7 @@ def pitch_facts(p):
         pkgs = ["."] if any((root / m).exists() for m in checks.MARKERS) else []
         try:
             pkgs += sorted(d.name for d in root.iterdir() if d.is_dir() and not d.name.startswith(".")
-                           and any((d / m).exists() for m in checks.MARKERS))[:25]
+                           and not excluded(r, d.name) and any((d / m).exists() for m in checks.MARKERS))[:25]
         except OSError:
             pass
         facts[r["key"]] = {"detected_checks": {rel: [c.get("cmd") or c.get("skip") for c in checks.detect(root, rel)]
@@ -2546,7 +2563,7 @@ def repos_fingerprint(p):
     for r in p["repos"]:
         roots = [r["path"]]
         if r["mode"] == "umbrella":
-            roots = sorted(d for d in r["path"].iterdir() if (d / ".git").exists())
+            roots = sorted(d for d in r["path"].iterdir() if (d / ".git").exists() and not excluded(r, d.name))
         for root in roots:
             if (root / ".git").exists():
                 h.update(sh(["git", "rev-parse", "HEAD"], cwd=root, check=False).encode())
