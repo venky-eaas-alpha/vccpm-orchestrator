@@ -183,21 +183,64 @@ def compare(base: list[dict], after: list[dict]) -> dict:
             (fixed if b and b.get("ok") is False else passed).append(label)
             continue
         if not b or b.get("ok") is None or b.get("ok"):
-            regressions.append({"check": label, "new": r["ids"][:30], "tail": r["tail"]})
+            regressions.append({**_key(r), "check": label, "new": r["ids"][:30], "tail": r["tail"]})
             continue
         new = sorted(set(r["ids"]) - set(b.get("ids") or []))
         if new:
-            regressions.append({"check": label, "new": new[:30], "tail": r["tail"]})
+            regressions.append({**_key(r), "check": label, "new": new[:30], "tail": r["tail"]})
         else:
             unchanged_red.append(label)
     return {"regressions": regressions, "fixed": fixed, "already_failing": unchanged_red,
             "passed": passed, "skipped": skipped}
 
 
+def _key(r: dict) -> dict:
+    return {"pkg": r["pkg"], "name": r["name"], "cmd": r["cmd"]}
+
+
+def confirm(cmp: dict, base_again: list[dict], after_again: list[dict]) -> dict:
+    """Keep only the regressions that hold up when their checks run once more on both sides.
+    A new failure that also fails on the original code is pre-existing; one that passes when the change runs
+    again is flaky. Neither is the fielder's doing. Checks without parsed failure ids are judged by pass/fail."""
+    key = lambda r: (r["pkg"], r["name"], r["cmd"])  # noqa: E731
+    base2, after2 = {key(r): r for r in base_again}, {key(r): r for r in after_again}
+    kept, pre, flaky = [], list(cmp.get("pre_existing", [])), list(cmp.get("flaky", []))
+    for g in cmp.get("regressions", []):
+        b, a = base2.get(key(g)), after2.get(key(g))
+        if b is None or a is None:                      # not re-run: keep as it was
+            kept.append(g)
+            continue
+        if a.get("ok"):                                 # the change passes this time: flaky
+            flaky.append(g["check"])
+            continue
+        if not g["new"]:                                # pass/fail only
+            if b.get("ok") is False:
+                pre.append(g["check"])
+            else:
+                kept.append(g)
+            continue
+        on_base = set(b.get("ids") or []) if b.get("ok") is False else set()
+        again = set(a.get("ids") or [])
+        new = []
+        for x in g["new"]:
+            if x in on_base:
+                pre.append(f"{g['check']}: {x}")
+            elif again and x not in again:
+                flaky.append(f"{g['check']}: {x}")
+            else:
+                new.append(x)
+        if new:
+            kept.append({**g, "new": new, "tail": a.get("tail") or g["tail"]})
+    return {**cmp, "regressions": kept, "pre_existing": pre, "flaky": flaky}
+
+
 def summary(cmp: dict) -> str:
     parts = []
     if cmp.get("regressions"):
         parts.append(f"{len(cmp['regressions'])} NEW failure(s)")
+    aside = len(cmp.get("pre_existing") or []) + len(cmp.get("flaky") or [])
+    if aside:
+        parts.append(f"{aside} set aside on a re-run (flaky, or failing on the original code too)")
     for k, label in (("passed", "passed"), ("fixed", "now passing"), ("already_failing", "already failing before"),
                      ("skipped", "skipped")):
         if cmp.get(k):

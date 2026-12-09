@@ -18,6 +18,7 @@ session_nice          = 10     # agent sessions (and their builds/tests) run at 
 isolate_sessions      = true   # Claude sessions ignore repo/profile hooks, settings, MCP servers and skills
 check_retries         = 1      # Third Man: automatic fielder rounds when its change breaks a check
 check_timeout_min     = 10     # Third Man: time limit per check command
+confirm_regressions   = true   # Third Man: re-run checks with new failures on both sides; drop flaky / pre-existing ones
 fix_mediums           = true   # one automatic fix round for medium security findings before you review
 clash_wait_min        = 60     # a task waits up to this long for a running task on the same files
 approve_plan          = true   # captain's picks wait for your go (vccpm go / Dugout Start) before fielders bat

@@ -1136,12 +1136,46 @@ def third_man(b, p, tid):
     if down:                    # went away during the run: these results (baseline included) can't be trusted
         return hold_checks(p, tid, state, down, "during")
     cmp = checks.compare([known[(i["pkg"], i["name"], i["cmd"])] for i in items if (i["pkg"], i["name"], i["cmd"]) in known], after)
+    if cmp["regressions"] and b["vccpm"].get("confirm_regressions", True):
+        cmp = confirm_regressions(p, r, tid, wd, t["baseline"], items, known, cmp, tmo, nice, b)
+        if cmp.get("held"):
+            return hold_checks(p, tid, state, cmp["held"], "during")
     state.update({"baseline": list(known.values()), "after": after, "compare": cmp,
                   "round": state.get("round", 0) + 1, "summary": checks.summary(cmp)})
     set_task(tid, checks=json.dumps(state))
     log_event(p["key"], tid, "third_man", None, "checks", checks.summary(cmp))
     say(f"  {'✗' if cmp['regressions'] else '✓'} Third Man: {checks.summary(cmp)}")
     return cmp
+
+
+def confirm_regressions(p, r, tid, wd, baseline, items, known, cmp, tmo, nice, b):
+    """Run the checks that showed new failures once more, on the change and on the original code, and keep only
+    the failures that hold up (checks.confirm). The fresh baseline failures are remembered for later rounds."""
+    k = lambda x: (x["pkg"], x["name"], x["cmd"])  # noqa: E731
+    keys = {k(g) for g in cmp["regressions"]}
+    redo = [i for i in items if k(i) in keys]
+    say(f"  ↻ Third Man: re-running {len(redo)} check(s) with new failures on the change and the original code")
+    env = session_env(b)[0]
+    again = checks.run(redo, wd, tmo, nice, env=env)
+    mine = crease_snapshot(wd)
+    try:
+        crease_restore(wd, baseline)
+        fresh = checks.run(redo, wd, tmo, nice, env=env)
+    finally:
+        crease_restore(wd, mine)
+    down = services_down(p, r)
+    if down:
+        return {"held": down}
+    for x in fresh:                       # failing on the original code now counts as "already failing"
+        old = known.get(k(x))
+        if x["ok"] is False:
+            ids = sorted(set(x["ids"]) | set((old or {}).get("ids") or []))
+            known[k(x)] = {**x, "ids": ids}
+    out = checks.confirm(cmp, fresh, again)
+    aside = (out.get("pre_existing") or []) + (out.get("flaky") or [])
+    if aside:
+        log_event(p["key"], tid, "third_man", None, "checks_set_aside", "; ".join(aside)[:900])
+    return out
 
 
 def hold_checks(p, tid, state, down, when):

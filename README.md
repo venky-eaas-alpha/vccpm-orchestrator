@@ -375,7 +375,9 @@ The umpire is a rule checker, not an OS sandbox: see [KNOWN_ISSUES.md](KNOWN_ISS
 1. Fielder works in a crease with your `node_modules` / `.venv` linked in (installs are blocked), self-checks
    (diff, package checks, each acceptance criterion) and reports per-criterion evidence.
 2. Third Man runs the changed packages' checks on baseline vs change. New failures → straight back to the fielder
-   once (`[vccpm] check_retries`). Configure per repo with `checks` / `checks_auto` (see `checks.py`). If a listed
+   once (`[vccpm] check_retries`). Before a failure counts, the checks that showed it run once more on the change
+   and on the original code: one that passes the second time (flaky) or also fails on the original code
+   (pre-existing) is set aside and logged (`[vccpm] confirm_regressions`). Configure per repo with `checks` / `checks_auto` (see `checks.py`). If a listed
    `services` entry (e.g. the test database) is not reachable before or after the run, the results are discarded
    and the task waits as *Checks paused* instead of being sent back.
 3. Square Leg (quality) and Short Leg (security) review in parallel.

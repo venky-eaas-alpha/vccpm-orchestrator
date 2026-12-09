@@ -52,6 +52,9 @@ _Last reviewed: 2026-12-05_
   planning time with a message, and the captain splits such items into one task per sub-repo (the original is
   retired). The captain also no longer briefs package installs, which fielders can't do (dependencies are linked
   from your repo); it skips them with the exact command for you to run.
+- (2026-12-09) A slow or flaky test that happened to pass in the cached baseline run but failed in the change's run
+  counted as a new failure ("Fix needed"), even when it failed the same way on the original code. The Third Man
+  now re-runs the checks with new failures on both sides and keeps only the failures that hold up.
 - (2026-12-09) When a service the tests need (e.g. a local MongoDB) was not running during the Third Man's run,
   every test that uses it counted as a new failure. The task came back as "Fix needed" although the reviewers
   approved it, and each fix round sent the fielder back for nothing. List such services in the team file
@@ -148,6 +151,8 @@ the medium-finding fix round). Expect tuning as more tasks run, especially on Ja
   Rust and other stacks need explicit `[repos.checks]` commands. New failures are found by parsing jest, vitest,
   pytest, go, tsc and eslint output; for other tools only pass/fail is compared. The baseline run roughly doubles
   test time for the first round of each task (results are cached for later rounds).
+  When new failures show up, the checks that produced them run twice more (change and original code) to confirm
+  them, which adds that much time to such rounds.
 - **Square Leg (quality review).** The prompt and verdict handling are new; how strict its "blocking" calls are in
   practice is unknown. Every unmet acceptance criterion counts as blocking.
 - **Medium-finding fix round** (`fix_mediums`). Runs once per task: if the reviewers find new medium issues in the
