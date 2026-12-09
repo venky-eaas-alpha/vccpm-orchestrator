@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -43,7 +44,7 @@ SYNC_EXCLUDES = [".git", "node_modules", ".venv", "venv", "__pycache__", ".pytes
                  "dist", "build", "target", ".next", ".DS_Store", "*.pem", "*.ppk", "*.p12", "*.pfx",
                  ".env", ".env.*", "reference-codebases", "*.tgz", "*.tar.gz", "*.zip"]
 PRINT_LOCK = threading.Lock()
-ACTIVE = {"pending", "planned", "review_held", "stale", "in_progress", "proposed", "confirmed", "ready", "needs_fix", "blocked",
+ACTIVE = {"pending", "planned", "review_held", "checks_held", "stale", "in_progress", "proposed", "confirmed", "ready", "needs_fix", "blocked",
           "blocked_security", "retired_hurt", "maiden"}
 
 
@@ -114,6 +115,34 @@ def project(b, key):
         r.setdefault("backlog", "todo")
         r["exclude"] = [str(x).strip("/") for x in r.get("exclude") or []]   # umbrella sub-repos VCCPM leaves alone
     return p
+
+
+def services_of(p, r):
+    """Local services a repo's checks need (team + repo `services`): [(label, host, port)].
+    Entries are "host:port" / "port" strings or {name, host, port} tables."""
+    out = []
+    for e in [*(p.get("services") or []), *(r.get("services") or [])]:
+        if isinstance(e, dict):
+            host, port, name = str(e.get("host") or "localhost"), int(e["port"]), e.get("name")
+        else:
+            host, _, port = str(e).strip().rpartition(":")
+            host, port, name = host.strip("[]") or "localhost", int(port), None
+        addr = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+        label = f"{name} ({addr})" if name else addr
+        if label not in [x[0] for x in out]:
+            out.append((label, host, port))
+    return out
+
+
+def services_down(p, r, timeout=2.0):
+    """Labels of the services in `services_of` that refuse a TCP connection right now."""
+    down = []
+    for label, host, port in services_of(p, r):
+        try:
+            socket.create_connection((host, port), timeout=timeout).close()
+        except OSError:
+            down.append(label)
+    return down
 
 
 def excluded(r, subrepo):
@@ -751,8 +780,7 @@ def refresh_task(tid, review=True):
     say(f"  ✓ {tid}: merged cleanly onto the current {r['key']}")
     if review:
         set_task(tid, status="in_progress")
-        third_man(b, p, tid)
-        reviews(b, p, tid)
+        checks_and_reviews(b, p, tid)
 
 
 def refresh_git(b, p, r, t, wd, g, c_base, c_fielder, review):
@@ -791,8 +819,7 @@ def refresh_git(b, p, r, t, wd, g, c_base, c_fielder, review):
     say(f"  ✓ {tid}: merged cleanly onto the current {r['key']}")
     if review:
         set_task(tid, status="in_progress")
-        third_man(b, p, tid)
-        reviews(b, p, tid)
+        checks_and_reviews(b, p, tid)
 
 
 def local_patch_state(src, pf):
@@ -812,7 +839,7 @@ def check_stale(team=None, repo=None, notify_owner=True):
     b = board()
     marked = []
     with connect() as con:
-        q = "select id from tasks where status in ('ready','needs_fix') and workdir is not null"
+        q = "select id from tasks where status in ('ready','needs_fix','checks_held') and workdir is not null"
         args = []
         if team:
             q += " and project=?"
@@ -1030,6 +1057,8 @@ def fielder_bat(b, p, tid):
     set_task(tid, report=json.dumps(rep))
     say(f"  ✓ {tid}: {rep.get('status')} — {stat.strip().splitlines()[-1]}")
     cmp = third_man(b, p, tid)
+    if cmp.get("held"):
+        return
     retries = int(b["vccpm"].get("check_retries", 1))
     if cmp.get("regressions") and _round(tid) <= retries:
         say(f"  ↩ {tid}: {len(cmp['regressions'])} new check failure(s) — straight back to the fielder (auto round {_round(tid)})")
@@ -1085,6 +1114,9 @@ def third_man(b, p, tid):
         state.update({"round": state.get("round", 0) + 1, "compare": {}, "summary": "no checks for the changed packages"})
         set_task(tid, checks=json.dumps(state))
         return {}
+    down = services_down(p, r)
+    if down:                    # checks without their database fail by the hundred: that is not the fielder's change
+        return hold_checks(p, tid, state, down, "before")
     tmo = int(b["vccpm"].get("check_timeout_min", 10))
     nice = int(b["vccpm"].get("session_nice", 10))
     say(f"🧤 Third Man: {len(items)} check(s) on {tid} — {', '.join(sorted({i['pkg'] for i in items}))}")
@@ -1100,6 +1132,9 @@ def third_man(b, p, tid):
         finally:
             crease_restore(wd, mine)
     after = checks.run(items, wd, tmo, nice, env=session_env(b)[0])
+    down = services_down(p, r)
+    if down:                    # went away during the run: these results (baseline included) can't be trusted
+        return hold_checks(p, tid, state, down, "during")
     cmp = checks.compare([known[(i["pkg"], i["name"], i["cmd"])] for i in items if (i["pkg"], i["name"], i["cmd"]) in known], after)
     state.update({"baseline": list(known.values()), "after": after, "compare": cmp,
                   "round": state.get("round", 0) + 1, "summary": checks.summary(cmp)})
@@ -1107,6 +1142,43 @@ def third_man(b, p, tid):
     log_event(p["key"], tid, "third_man", None, "checks", checks.summary(cmp))
     say(f"  {'✗' if cmp['regressions'] else '✓'} Third Man: {checks.summary(cmp)}")
     return cmp
+
+
+def hold_checks(p, tid, state, down, when):
+    """A service the checks need is not running: pause the task for the owner instead of failing the fielder."""
+    what = ", ".join(down)
+    state["summary"] = f"paused: {what} not reachable {'when checks were due' if when == 'before' else 'during the run'}"
+    state["services_down"] = down
+    set_task(tid, checks=json.dumps(state), status="checks_held")
+    log_event(p["key"], tid, "third_man", None, "checks_held", f"{what} not reachable ({when} the run)")
+    say(f"  ⏸ Third Man: {what} not reachable — checks paused, the fielder is not sent back")
+    notify("Checks paused: service not running",
+           f"{p['name']} {tid}: {what} not reachable. Start it, then Re-run checks in Dugout or `vccpm recheck {tid}`",
+           p["key"], tid, mobile=True, kind="env")
+    return {"held": down}
+
+
+def checks_and_reviews(b, p, tid):
+    """Third Man, then the reviews — unless the checks are paused for a missing service."""
+    if third_man(b, p, tid).get("held"):
+        return
+    reviews(b, p, tid)
+
+
+def recheck_task(tid):
+    """Re-run Third Man and the reviews on the work as it is (no fielder round): after a service came back,
+    or when only check failures stand between a task and approval."""
+    b = board()
+    t = get_task(tid)
+    if t["status"] not in ("checks_held", "needs_fix", "ready"):
+        sys.exit(f"{t['id']} is '{t['status']}' — nothing to re-check")
+    p = project(b, t["project"])
+    down = services_down(p, repo_of(p, t["repo"]))
+    if down:
+        sys.exit(f"{t['id']}: {', '.join(down)} still not reachable — start it first")
+    set_task(t["id"], status="in_progress")
+    log_event(p["key"], t["id"], "owner", None, "recheck", "")
+    checks_and_reviews(b, p, t["id"])
 
 
 def reviews(b, p, tid):
@@ -1477,6 +1549,9 @@ def cmd_doctor(a):
                 n = len(sh(["git", "status", "--porcelain"], cwd=r["path"]).splitlines())
                 extra = f" branch={sh(['git', 'branch', '--show-current'], cwd=r['path']).strip()} dirty={n}"
             say(f"  {r['key']:<26} {','.join(flags):<28} TODO={'✓' if (r['path'] / 'TODO.md').exists() else '✗'}{extra}")
+            if services_of(p, r):
+                down = services_down(p, r)
+                say(f"  {'':<26} services: " + ", ".join(f"{lbl} {'✗ down' if lbl in down else '✓'}" for lbl, *_ in services_of(p, r)))
 
 
 def cmd_sync(a):
@@ -2102,7 +2177,7 @@ def scoreboard():
                 "name": p["name"], "account": team_account_override(key) or p["account"], "home_account": p["account"],
                 "planned": st.get("planned", 0),
                 "target": sum(st.get(s, 0) for s in ("pending", "planned", "review_held", "maiden", "retired_hurt", "in_progress",
-                                                     "proposed", "confirmed", "needs_fix", "blocked", "blocked_security")),
+                                                     "proposed", "confirmed", "needs_fix", "checks_held", "blocked", "blocked_security")),
                 "runs_vccpm": c("select count(*) from tasks t where project=? and status in ('done','committed') "
                                    "and exists(select 1 from overs o where o.task_id=t.id)"),
                 "done_in_todo": st.get("done", 0) + st.get("committed", 0),
@@ -2936,7 +3011,7 @@ def cmd_team_add(a):
 def cmd_team_remove(a):
     b = board()
     p = project(b, a.key)
-    live = ("in_progress", "ready", "proposed", "confirmed", "needs_fix", "blocked_security", "committed")
+    live = ("in_progress", "ready", "proposed", "confirmed", "needs_fix", "checks_held", "blocked_security", "committed")
     with connect() as con:
         active = con.execute(f"select id, status from tasks where project=? and status in ({','.join('?' * len(live))})",
                              (p["key"], *live)).fetchall()
@@ -3106,6 +3181,8 @@ def main():
     s.add_argument("task"); s.set_defaults(f=cmd_fix)
     s = sp.add_parser("stale-check", help="mark finished tasks whose change no longer applies as Out of date")
     s.add_argument("team", nargs="?"); s.set_defaults(f=lambda a: say(f"out of date: {check_stale(a.team) or 'none'}"))
+    s = sp.add_parser("recheck", help="re-run the automatic checks and reviews on a task's work (no fielder round)")
+    s.add_argument("task"); s.set_defaults(f=lambda a: recheck_task(a.task))
     s = sp.add_parser("refresh", help="merge a finished task onto the current code, then re-review")
     s.add_argument("task"); s.set_defaults(f=lambda a: refresh_task(get_task(a.task)["id"]))
     s = sp.add_parser("hold", help="take a task out of the plan; captains skip it until released")

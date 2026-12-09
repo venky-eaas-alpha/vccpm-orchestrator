@@ -10,7 +10,7 @@ const IOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
 const STANDALONE = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 const KIND = {
   stale: 'Out of date: refresh before approving', plan: 'Team sheet: waiting for your go', held: 'On hold: usage limit', critical: 'PR blocked: critical finding', proposal: 'Proposal to confirm', ready: 'Ready to approve',
-  high: 'High finding: needs fix', wicket: 'Wicket: blocked', retired: 'Retired hurt', maiden: 'Maiden over',
+  high: 'High finding: needs fix', env: 'Checks paused: a service is not running', wicket: 'Wicket: blocked', retired: 'Retired hurt', maiden: 'Maiden over',
 };
 
 function store(k, v) {
@@ -57,6 +57,7 @@ function intent(alts) {
     if (has(/\b(yes|yeah|yep|confirm|approve|do it|go ahead|proceed|sure)\b/)) return 'yes';
     if (has(/\b(no|cancel|stop|don'?t|abort|wait)\b/)) return 'no';
   }
+  if (has(/\b(re-?check|re-?run (the )?checks?|check again)\b/)) return 'recheck';
   if (has(/\b(start|go|play|bat)\b/)) return 'go';
   if (has(/\bapprov/)) return 'approve';
   if (has(/\bconfirm/)) return 'confirm';
@@ -205,7 +206,7 @@ async function taskView(id, autoSpeak) {
   S.cur = t;
   if (!S.items.length) { try { S.items = (await api('/api/inbox')).items; } catch (_) {} }
   const prop = t.proposal, rep = t.report;
-  const LABEL = { refresh: 'Refresh', hold: 'Hold', release: 'Release', resume: 'Resume now', go: 'Start', confirm: 'Confirm proposal', approve: 'Approve', reject: 'Reject', drs: 'DRS review', retry: 'Bat again', fix: 'Fix findings' };
+  const LABEL = { refresh: 'Refresh', hold: 'Hold', release: 'Release', resume: 'Resume now', go: 'Start', confirm: 'Confirm proposal', approve: 'Approve', reject: 'Reject', drs: 'DRS review', retry: 'Bat again', fix: 'Fix findings', recheck: 'Re-run checks' };
   view.innerHTML = `
     <div class="top card" style="box-shadow:none;border:0;padding:0;background:none"><span class="badge k-${t.kind}">${esc(KIND[t.kind] || t.status)}</span>
       <span class="muted">${esc(t.team_name)} · ${esc(t.id)} · ${esc(t.priority)}</span></div>
@@ -265,10 +266,11 @@ function stage(action, byVoice) {
     go: `Start ${t.title}? The ${t.position || 'fielder'} bats in a private workspace, then Short Leg reviews. Say yes to go ahead.`,
     retry: `Send a fielder to bat again on ${t.title}? Say yes to go ahead.`,
     fix: `Send ${t.title} back to the fielder to fix the security findings, then Short Leg reviews again? Say yes to go ahead.`,
+    recheck: `Re-run the automatic checks and both reviews on ${t.title}, without sending it back to the fielder? Say yes to go ahead.`,
   }[action];
   S.pending = { action, id: t.id };
   const sh = $('#sheet');
-  sh.innerHTML = `<h1 style="font-size:19px">${esc({ refresh: 'Refresh', hold: 'Hold', resume: 'Resume', go: 'Start task', approve: 'Approve', confirm: 'Confirm proposal', reject: 'Reject', drs: 'DRS review', retry: 'Bat again', fix: 'Fix findings' }[action])}</h1>
+  sh.innerHTML = `<h1 style="font-size:19px">${esc({ refresh: 'Refresh', hold: 'Hold', resume: 'Resume', go: 'Start task', approve: 'Approve', confirm: 'Confirm proposal', reject: 'Reject', drs: 'DRS review', retry: 'Bat again', fix: 'Fix findings', recheck: 'Re-run checks' }[action])}</h1>
     <p class="muted">${esc(t.id)} · ${esc(t.title)}</p>
     ${opts.map(o => `<label class="opt"><input type="checkbox" data-opt="${o[0]}" ${o[3] ? 'checked' : ''}><span>${esc(o[1])}${o[2] ? `<small>${esc(o[2])}</small>` : ''}</span></label>`).join('')}
     ${action === 'reject' || action === 'drs' || action === 'hold' ? '<input id="reason" class="big" style="font-size:16px;letter-spacing:0;margin-top:10px" placeholder="Reason (optional)">' : ''}
@@ -293,12 +295,13 @@ async function runPending() {
   S.pending = null;
   try {
     let job = await api(`/api/task/${encodeURIComponent(p.id)}/action`, { method: 'POST', body: JSON.stringify({ action: p.action, options, reason, confirmed: true }) });
-    speak(['confirm', 'retry', 'fix', 'go', 'resume', 'refresh'].includes(p.action) ? 'On it. The fielder is batting; I\'ll notify you when it\'s ready.' : 'On it.');
+    speak(p.action === 'recheck' ? 'On it. Re-running the checks and reviews; I\'ll notify you when they finish.'
+      : ['confirm', 'retry', 'fix', 'go', 'resume', 'refresh'].includes(p.action) ? 'On it. The fielder is batting; I\'ll notify you when it\'s ready.' : 'On it.');
     while (job.status === 'running') {
       await new Promise(r => setTimeout(r, 1500));
       job = await api('/api/job/' + job.id);
       $('#log') && ($('#log').textContent = job.lines.join('\n'));
-      if (['confirm', 'retry', 'fix', 'go', 'resume', 'refresh'].includes(p.action)) break;     // long-running: don't hold the sheet open
+      if (['confirm', 'retry', 'fix', 'recheck', 'go', 'resume', 'refresh'].includes(p.action)) break;     // long-running: don't hold the sheet open
     }
     const last = (job.lines.filter(Boolean).pop() || '').replace(/[✓✗🔔]/g, '').trim();
     const msg = job.status === 'running' ? 'Started.' : job.status === 'done' ? `Done. ${last}` : /OUT OF DATE/.test(last) ? `Not applied — out of date. ${last.replace('OUT OF DATE: ', '')}` : `${job.status === 'refused' ? 'Not done' : job.status}: ${last}`;
@@ -626,7 +629,7 @@ const ROLE = { captain: '🧢 Captain setting the field', cover: '🏏 Cover bat
   deep: '🏏 Deep batting', gully: '🏏 Gully batting', shortleg: '🪖 Short Leg reviewing', proposal: '📝 Writing proposal',
   squareleg: '📐 Square Leg reviewing', coach: '🧑‍🏫 Coach learning', scout: '🔭 Captain scouting',
   umpire3: '📺 Third Umpire', analyst: '📊 Analyst writing', referee: '🧑‍⚖️ Referee reporting', ping: '· ping', probe: '· usage probe' };
-const STATUS = { in_progress: 'batting', ready: 'ready', needs_fix: 'needs fix', blocked_security: 'PR blocked', blocked: 'wicket',
+const STATUS = { in_progress: 'batting', ready: 'ready', needs_fix: 'needs fix', checks_held: 'checks paused', blocked_security: 'PR blocked', blocked: 'wicket',
   proposed: 'proposal', confirmed: 'confirmed', maiden: 'maiden', retired_hurt: 'retired hurt', committed: 'committed', pending: 'pending' };
 function ago(ts) { const s = Math.max(0, (Date.now() - Date.parse(ts)) / 1000); return s < 60 ? `${Math.round(s)}s` : s < 3600 ? `${Math.round(s / 60)}m` : `${Math.floor(s / 3600)}h ${Math.round(s % 3600 / 60)}m`; }
 function hhmm(ts) { return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }

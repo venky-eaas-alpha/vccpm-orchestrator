@@ -26,7 +26,7 @@ h1 { font-size: 22px; margin: 4px 0 12px; } h2 { font-size: 16px; margin: 20px 0
 .card .title { font-weight: 600; margin-top: 6px; overflow-wrap: anywhere; }
 .badge { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--chip); color: var(--ink); }
 .k-critical { background: var(--bad); color: #fff; } .k-proposal { background: var(--accent); color: var(--accent-ink); }
-.k-ready { background: var(--good); color: #fff; } .k-high, .k-wicket, .k-retired, .k-maiden { background: var(--warn); color: #111; }
+.k-ready { background: var(--good); color: #fff; } .k-high, .k-env, .k-wicket, .k-retired, .k-maiden { background: var(--warn); color: #111; }
 .empty { text-align: center; color: var(--muted); padding: 48px 16px; }
 .btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 button, .btn { font: inherit; font-weight: 600; border: 1px solid var(--line); background: var(--card); color: var(--ink);

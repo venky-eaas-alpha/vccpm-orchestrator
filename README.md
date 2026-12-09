@@ -214,6 +214,7 @@ vccpm doctor && vccpm ping web  # setup check + one tiny session on the team's a
 | `exclude = ["old-service"]` | umbrella only: sub-repos VCCPM leaves alone (TODO items ignored, never planned, not readable by sessions) |
 | `backlog = "linked"` | no backlog of its own; tasks exist only when another repo's task needs them (`vccpm add --for <task>`) |
 | `checks_auto = false` / `[repos.checks]` | turn off or override the Third Man's detected test / typecheck / lint commands (package dir → commands) |
+| `services = ["localhost:27017"]` | local services the checks need (also allowed at team level; `{name = "MongoDB", port = 27017}` tables work too). The Third Man checks they answer before and after the run; if one doesn't, the task pauses as *Checks paused* (no fielder round, no "Fix needed"), and `vccpm recheck <task>` or **Re-run checks** in the Dugout continues once it is back |
 
 **TODO.md format** (one per repo; headings carry the priority):
 
@@ -374,7 +375,9 @@ The umpire is a rule checker, not an OS sandbox: see [KNOWN_ISSUES.md](KNOWN_ISS
 1. Fielder works in a crease with your `node_modules` / `.venv` linked in (installs are blocked), self-checks
    (diff, package checks, each acceptance criterion) and reports per-criterion evidence.
 2. Third Man runs the changed packages' checks on baseline vs change. New failures → straight back to the fielder
-   once (`[vccpm] check_retries`). Configure per repo with `checks` / `checks_auto` (see `checks.py`).
+   once (`[vccpm] check_retries`). Configure per repo with `checks` / `checks_auto` (see `checks.py`). If a listed
+   `services` entry (e.g. the test database) is not reachable before or after the run, the results are discarded
+   and the task waits as *Checks paused* instead of being sent back.
 3. Square Leg (quality) and Short Leg (security) review in parallel.
 4. Umpire: critical security → blocked; high security, blocking review issue or new check failure → Fix needed;
    medium security findings get one automatic fix round (`fix_mediums`); otherwise Ready for your approval.
@@ -427,6 +430,7 @@ Around it:
 | | `vccpm tasks [team]` · `vccpm show <task>` | list tasks · detail, brief, diff, findings |
 | Review | `vccpm approve <task> [--diff] [--accept-high]` | review the change, then apply / commit / push + PR (asks before each) |
 | | `vccpm fix <task>` · `vccpm reject <task>` · `vccpm refresh <task>` | back to the fielder · back to the captain · merge onto newer code and re-review |
+| | `vccpm recheck <task>` | re-run the Third Man and both reviews on the work as it is (after a paused check, or a flaky one) |
 | | `vccpm confirm <task>` | allow a proposed change in a confirm-first repo |
 | | `vccpm hold <task>` · `vccpm release <task>` | park a task / let captains pick it again |
 | Security | `vccpm review <task\|team>` · `vccpm findings` · `vccpm drs <finding>` | Short Leg review or full sweep · open findings · Third Umpire appeal |

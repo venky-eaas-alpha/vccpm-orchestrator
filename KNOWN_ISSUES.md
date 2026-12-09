@@ -52,6 +52,11 @@ _Last reviewed: 2026-12-05_
   planning time with a message, and the captain splits such items into one task per sub-repo (the original is
   retired). The captain also no longer briefs package installs, which fielders can't do (dependencies are linked
   from your repo); it skips them with the exact command for you to run.
+- (2026-12-09) When a service the tests need (e.g. a local MongoDB) was not running during the Third Man's run,
+  every test that uses it counted as a new failure. The task came back as "Fix needed" although the reviewers
+  approved it, and each fix round sent the fielder back for nothing. List such services in the team file
+  (`services`): the checks now pause the task as *Checks paused* while one is down, and `vccpm recheck` (or
+  **Re-run checks** in the Dugout) re-runs the checks and reviews without a fielder round.
 - (2026-12-08) The Wicketkeeper's tests-only scope refused the Markdown note (e.g. `docs/known-defects.md`) that
   usually goes with a test fix; it may now change `*.md` as well.
 - (2026-12-07) The Dugout's static-file handler used a string-prefix path check, so `/../dugout.log` and

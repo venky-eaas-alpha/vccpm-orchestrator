@@ -27,10 +27,10 @@ STATIC = vccpm.HOME / "dugout"
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".css": "text/css; charset=utf-8", ".webmanifest": "application/manifest+json",
          ".png": "image/png", ".svg": "image/svg+xml"}
-KIND = {"planned": "plan", "review_held": "held", "stale": "stale", "proposed": "proposal", "ready": "ready", "needs_fix": "high", "blocked_security": "critical",
+KIND = {"planned": "plan", "review_held": "held", "stale": "stale", "proposed": "proposal", "ready": "ready", "needs_fix": "high", "checks_held": "env", "blocked_security": "critical",
         "blocked": "wicket", "retired_hurt": "retired", "maiden": "maiden"}
 ACTIONS = {"stale": ["refresh", "reject"], "held": ["resume", "reject"], "plan": ["go", "hold", "reject"], "proposal": ["confirm", "reject"], "ready": ["approve", "reject"],
-           "high": ["fix", "approve", "drs", "reject"], "critical": ["fix", "drs", "reject"],
+           "high": ["fix", "recheck", "approve", "drs", "reject"], "env": ["recheck", "reject"], "critical": ["fix", "drs", "reject"],
            "wicket": ["retry", "reject"], "retired": ["retry", "reject"], "maiden": ["retry", "reject"]}
 JOBS = {}
 FAILS = {"n": 0}
@@ -98,7 +98,7 @@ def inbox():
                       "priority": t["priority"], "status": t["status"], "kind": kind, "repo": t["repo"],
                       "position": t["position"], "updated": t["updated"], "findings": sev.get(t["id"], {}),
                       "actions": ACTIONS[kind]})
-    order = {"stale": 1, "critical": 0, "ready": 1, "proposal": 2, "held": 3, "plan": 3, "high": 4, "wicket": 5, "retired": 6, "maiden": 7}
+    order = {"stale": 1, "critical": 0, "ready": 1, "proposal": 2, "held": 3, "plan": 3, "env": 3, "high": 4, "wicket": 5, "retired": 6, "maiden": 7}
     items.sort(key=lambda x: (order[x["kind"]], x["priority"]))
     return items
 
@@ -549,6 +549,8 @@ def act(tid, body, device):
         return spawn(f"review {tid}", ["review", tid])
     if action == "fix":
         return spawn(f"fix {tid}", ["fix", tid])
+    if action == "recheck":
+        return spawn(f"recheck {tid}", ["recheck", tid])
     if action == "retry":
         return spawn(f"retry {tid}", ["fix", tid])
     raise ValueError(f"unknown action {action}")
