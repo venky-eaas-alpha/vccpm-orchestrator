@@ -55,7 +55,7 @@ _Last reviewed: 2026-12-05_
 - (2026-12-09) A slow or flaky test that happened to pass in the cached baseline run but failed in the change's run
   counted as a new failure ("Fix needed"), even when it failed the same way on the original code. The Third Man
   now re-runs the checks with new failures on both sides and keeps only the failures that hold up.
-- (2026-12-09) When a service the tests need (e.g. a local MongoDB) was not running during the Third Man's run,
+- (2026-12-09) When a service the tests need (a local database, cache or queue) was not running during the Third Man's run,
   every test that uses it counted as a new failure. The task came back as "Fix needed" although the reviewers
   approved it, and each fix round sent the fielder back for nothing. List such services in the team file
   (`services`): the checks now pause the task as *Checks paused* while one is down, and `vccpm recheck` (or

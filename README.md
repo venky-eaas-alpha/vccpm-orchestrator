@@ -214,7 +214,7 @@ vccpm doctor && vccpm ping web  # setup check + one tiny session on the team's a
 | `exclude = ["old-service"]` | umbrella only: sub-repos VCCPM leaves alone (TODO items ignored, never planned, not readable by sessions) |
 | `backlog = "linked"` | no backlog of its own; tasks exist only when another repo's task needs them (`vccpm add --for <task>`) |
 | `checks_auto = false` / `[repos.checks]` | turn off or override the Third Man's detected test / typecheck / lint commands (package dir → commands) |
-| `services = ["localhost:27017"]` | local services the checks need (also allowed at team level; `{name = "MongoDB", port = 27017}` tables work too). The Third Man checks they answer before and after the run; if one doesn't, the task pauses as *Checks paused* (no fielder round, no "Fix needed"), and `vccpm recheck <task>` or **Re-run checks** in the Dugout continues once it is back |
+| `services = [...]` | optional, empty by default: whatever local services *your* project's tests need, e.g. `["localhost:5432"]` for PostgreSQL or `[{name = "Redis", port = 6379}]` (also allowed at team level). Leave it out if your tests need nothing running. The Third Man checks they answer before and after the run; if one doesn't, the task pauses as *Checks paused* (no fielder round, no "Fix needed"), and `vccpm recheck <task>` or **Re-run checks** in the Dugout continues once it is back |
 
 **TODO.md format** (one per repo; headings carry the priority):
 
