@@ -268,18 +268,95 @@ INSTALL = re.compile(r"\b(npm|pnpm|yarn)\s+(i|install|ci|add|update|upgrade|unin
                      r"|\bpip3?\s+(install|uninstall)\b|\buv\s+(pip|add|sync|remove)\b|\bpoetry\s+(add|install|update|remove)\b")
 
 
+DEP_NAMES = ("node_modules", ".venv", "venv")
+GLOBAL_INSTALL = re.compile(r"\b(npm|pnpm)\b[^;&|]*\s(-g|--global|--location[= ]global)\b|\byarn\s+global\b"
+                            r"|\bpip3?\b[^;&|]*\s(--user|--break-system-packages|--target|--prefix)\b")
+LOCK_ONLY = re.compile(r"\b(npm|pnpm)\s+(i|install|add|update|upgrade|uninstall|remove|rm)\b[^;&|]*\s--(package-)?lock(file)?-only\b")
+CREASE_PIP = re.compile(r"(^|[\s;&|(/])(\.venv|venv)/bin/(pip3?|python3?(\s+-m\s+pip))\b")
+
+
+def _outside(path, root):
+    real = os.path.realpath(path)
+    return real != root and not real.startswith(root + os.sep)
+
+
+def _dep_link(d, root):
+    """`d`'s dependency dir that still points into the owner's repo: a link, or a folder of links (one per package)."""
+    for x in DEP_NAMES:
+        p = os.path.join(d, x)
+        if os.path.islink(p):
+            return p
+        if os.path.isdir(p):
+            try:
+                if any(e.is_symlink() and _outside(e.path, root) for e in os.scandir(p)):
+                    return p
+            except OSError:
+                pass
+    return None
+
+
 def linked_deps(cwd):
-    """True when cwd (or a parent up to the crease root) has node_modules/.venv linked from the owner's repo."""
+    """The dependency dir (in cwd or a parent up to the crease root) still linked from the owner's repo, or None."""
     if not SCOPE or not cwd:
-        return False
+        return None
     root = os.path.realpath(SCOPE)
     d = os.path.abspath(cwd)
     while True:
-        if any(os.path.islink(os.path.join(d, x)) for x in ("node_modules", ".venv", "venv")):
-            return True
+        hit = _dep_link(d, root)
+        if hit:
+            return hit
         if os.path.realpath(d) == root or d == os.path.dirname(d) or not os.path.realpath(d).startswith(root):
-            return False
+            return None
         d = os.path.dirname(d)
+
+
+def own_deps_hint(link, cwd):
+    rel = os.path.relpath(link, cwd or ".")
+    py = os.path.basename(link) != "node_modules"
+    first = (f"`rm {rel}` if it is a link, `rm -r {rel}` if it is a folder of links (never with a trailing slash)")
+    redo = ("`python3 -m venv .venv && .venv/bin/pip install -r requirements.txt` (or your project's install)" if py
+            else "`npm ci --ignore-scripts --no-audit --no-fund --prefer-offline` (`npm install …` when there is no "
+                 "package-lock.json)")
+    return (f"{rel} is linked from the owner's repo, so installing into it would change their repo. To add or "
+            f"upgrade a package, give this workspace its own copy first: {first}, then {redo}, then run your "
+            "install (e.g. `npm install <pkg>@<version> --save-exact --ignore-scripts`). The owner's repo is never "
+            "touched; they sync their installs when they approve. Lockfile-only updates (`--package-lock-only`) "
+            "work without this")
+
+
+def deletes_through_link(cmd, cwd):
+    """An rm (or find -delete) whose target path passes through a link that leaves the crease: `rm -r node_modules/`
+    or `rm -r node_modules/*` on a linked node_modules would delete the owner's installed packages."""
+    if not SCOPE:
+        return None
+    root = os.path.realpath(SCOPE)
+    crease = {root, os.path.normpath(os.path.abspath(SCOPE))}
+    base = cwd or SCOPE
+    for seg in re.split(r"&&|\|\||[;|&\n]", cmd):
+        try:
+            toks = shlex.split(seg, posix=True)
+        except ValueError:
+            toks = seg.split()
+        if not toks:
+            continue
+        if toks[0] == "cd" and len(toks) > 1:            # follow `cd DIR && rm …`
+            base = toks[1] if os.path.isabs(toks[1]) else os.path.join(base, toks[1])
+            continue
+        if not (toks[0] == "rm" or (toks[0] == "find" and "-delete" in toks)):
+            continue
+        for t in toks[1:]:
+            if not t or t.startswith("-") or (toks[0] == "find" and not t.startswith((".", "/", "~")) and "/" not in t
+                                             and not os.path.exists(os.path.join(base, t))):
+                continue
+            p = t if os.path.isabs(t) else os.path.join(base, t)
+            lex = os.path.normpath(os.path.abspath(p))
+            if not any(lex == r or lex.startswith(r + os.sep) for r in crease):
+                continue                             # outside the crease: other rules decide
+            head, tail = os.path.split(p.rstrip("/"))
+            real = os.path.realpath(p) if p.endswith("/") else os.path.join(os.path.realpath(head or "/"), tail)
+            if real != root and not real.startswith(root + os.sep):
+                return t
+    return None
 
 
 # The same laws for every engine: tool and event names differ per CLI.
@@ -342,15 +419,26 @@ def pre_tool():
             if re.search(rx, cmd):
                 deny(why)
         heavy_tests(cmd, INP.get("cwd"))
-        if INSTALL.search(cmd) and linked_deps(INP.get("cwd")):
-            deny_retry("dependencies here are linked from the owner's repo, so installing would change it. Do not "
-                       "install; work with what is there and name the needed dependency in follow_ups")
+        if INSTALL.search(cmd):
+            if GLOBAL_INSTALL.search(cmd):
+                deny_retry("install into this workspace only: no global or user-wide installs (-g, --user, "
+                           "--prefix, --target)")
+            if re.search(r"\bpip3?\s+install\b", cmd) and not CREASE_PIP.search(cmd):
+                deny_retry("run pip through this workspace's own venv: `.venv/bin/pip install …` (create it with "
+                           "`python3 -m venv .venv` after removing a linked .venv with plain `rm .venv`)")
+            link = None if LOCK_ONLY.search(cmd) else linked_deps(INP.get("cwd"))
+            if link:
+                deny_retry(own_deps_hint(link, INP.get("cwd")))
         if branch_switch(cmd, INP.get("cwd")):
             deny("fielders stay on their assigned branch")
         try:
             toks = shlex.split(cmd, posix=True)
         except ValueError:
             toks = cmd.split()
+        bad = deletes_through_link(cmd, INP.get("cwd"))
+        if bad:
+            deny_retry(f"'{bad}' would delete through a link into the owner's repo. Remove a linked dependency dir "
+                       "with plain `rm <dir>` (no trailing slash, no glob inside it)")
         cwd = INP.get("cwd")
         search = bool(SEARCHERS.search(cmd))
         for t in toks:                         # only real files count — a key named "x.pem" in text is fine

@@ -24,9 +24,13 @@ Rules:
 - For umbrella folders, every selected task MUST name exactly ONE sub-repo directory in "subrepo". When a TODO
   item spans several sub-repos, do not select it: add one new_task per sub-repo (its own title and note, and
   "splits": "<original id>") and VCCPM retires the original.
-- Never brief a fielder to install, upgrade or remove packages: dependencies are linked from the owner's repo and
-  installs are blocked. Skip such a task with the reason "needs the owner to run: <exact command>"; once the
-  owner has done it, the verification and docs part can be played.
+- Dependency upgrades (CVE fixes, version bumps, a new package) ARE playable: give them to slip (a fix) or cover.
+  The crease starts with the owner's dependencies linked in; the fielder replaces the link with its own install
+  in the crease (the umpire shows how) and the owner's repo is never touched. Brief: the exact package and target
+  version (stay on the current major if a patched release exists there; otherwise say the major bump is intended),
+  the sub-package dir, `package.json` + lockfile updated together, the breaking changes to check, and the
+  test/typecheck commands that prove the code still works on the new version. Say that the private install
+  overrides any lesson about linking dependency dirs. Never brief global installs.
 - A repo marked LINKED-ONLY gets no work of its own. Add a new_task there (with "for_task") only when a task
   you selected in another repo truly needs a change in it, and say why in the note.
 - Write a brief a strong engineer could act on alone: goal, where to look, acceptance criteria.

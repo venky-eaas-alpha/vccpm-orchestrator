@@ -275,3 +275,33 @@ def link_deps(src: Path, dest: Path, max_depth: int = 4) -> list[str]:
                     linked.append(os.path.normpath(os.path.join(rel, d)))
         dirs[:] = [x for x in dirs if x not in SKIP_PARTS and not x.startswith(".")] if depth < max_depth else []
     return linked
+
+
+def _links_out(d: Path, root: Path) -> bool:
+    """A dependency dir made of links into another repo (one link per package, the per-entry layout)."""
+    try:
+        for e in os.scandir(d):
+            if e.is_symlink():
+                real = os.path.realpath(e.path)
+                if real != str(root) and not real.startswith(str(root) + os.sep):
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+def private_deps(wd: Path, max_depth: int = 4) -> list[str]:
+    """Dependency dirs the fielder installed in the crease itself (a real dir, not a link and not a folder of
+    links into your repo), e.g. after upgrading a package. Relative paths."""
+    wd = Path(wd)
+    root = Path(os.path.realpath(wd))
+    found = []
+    for cur, dirs, _files in os.walk(wd):
+        rel = os.path.relpath(cur, wd)
+        depth = 0 if rel == "." else rel.count(os.sep) + 1
+        for d in DEP_DIRS:
+            p = Path(cur) / d
+            if d in dirs and not p.is_symlink() and not _links_out(p, root):
+                found.append(os.path.normpath(os.path.join(rel, d)))
+        dirs[:] = [x for x in dirs if x not in SKIP_PARTS and not x.startswith(".")] if depth < max_depth else []
+    return found

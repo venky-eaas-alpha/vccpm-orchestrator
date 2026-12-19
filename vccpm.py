@@ -671,7 +671,9 @@ def prepare_crease(p, t):
 
 
 def _link_deps(src, dest, tid):
-    """Ready crease: your repo's node_modules/.venv are linked in so tests and typechecks run without installs."""
+    """Ready crease: your repo's node_modules/.venv are linked in so tests and typechecks run without installs.
+    A fielder that has to add or upgrade a package replaces a link with its own install (the umpire explains how);
+    your repo is never changed."""
     try:
         linked = checks.link_deps(Path(src), Path(dest))
     except OSError as e:
@@ -679,6 +681,47 @@ def _link_deps(src, dest, tid):
         return
     if linked:
         say(f"  ↳ linked {len(linked)} dependency dir(s) from your repo: {', '.join(linked[:4])}{' …' if len(linked) > 4 else ''}")
+
+
+def owner_src(r, t):
+    """Your local repo (or sub-repo) a task's crease came from: where its linked dependencies live."""
+    return r["path"] / t["subrepo"] if r["mode"] == "umbrella" and t.get("subrepo") else r["path"]
+
+
+class owner_deps:
+    """For a baseline run: where the fielder installed its own dependencies in the crease (a dependency upgrade),
+    put your repo's back for the duration, so the original code is checked against the original packages and an
+    upgrade's breakage shows up as a new failure. The fielder's copy is moved aside (outside the crease, so no git
+    clean touches it) and always moved back."""
+
+    def __init__(self, src, wd, tid):
+        self.src, self.wd, self.tid, self.moved = Path(src), Path(wd), tid, []
+
+    def __enter__(self):
+        import time
+        aside = WORK / "deps-aside" / f"{self.tid}-{os.getpid()}-{time.time_ns()}"
+        for rel in checks.private_deps(self.wd):
+            own, mine = self.src / rel, self.wd / rel
+            if not own.is_dir():
+                continue
+            tmp = aside / rel
+            tmp.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(mine, tmp)
+            self.moved.append((mine, tmp))
+            mine.symlink_to(own)
+        if self.moved:
+            say(f"  ↳ baseline uses your repo's dependencies ({len(self.moved)} dir(s) upgraded in the crease)")
+        return self
+
+    def __exit__(self, *exc):
+        for mine, tmp in reversed(self.moved):
+            try:
+                if mine.is_symlink():
+                    mine.unlink()
+                os.rename(tmp, mine)
+            except OSError as e:
+                say(f"  ✗ could not move the crease's own {mine.name} back ({e}); it is at {tmp}")
+        return False
 
 
 def crease_snapshot(wd):
@@ -1127,8 +1170,9 @@ def third_man(b, p, tid):
         mine = crease_snapshot(wd)
         try:
             crease_restore(wd, t["baseline"])
-            for res in checks.run(todo_base, wd, tmo, nice, env=session_env(b)[0]):
-                known[(res["pkg"], res["name"], res["cmd"])] = res
+            with owner_deps(owner_src(r, t), wd, tid):
+                for res in checks.run(todo_base, wd, tmo, nice, env=session_env(b)[0]):
+                    known[(res["pkg"], res["name"], res["cmd"])] = res
         finally:
             crease_restore(wd, mine)
     after = checks.run(items, wd, tmo, nice, env=session_env(b)[0])
@@ -1160,7 +1204,8 @@ def confirm_regressions(p, r, tid, wd, baseline, items, known, cmp, tmo, nice, b
     mine = crease_snapshot(wd)
     try:
         crease_restore(wd, baseline)
-        fresh = checks.run(redo, wd, tmo, nice, env=env)
+        with owner_deps(owner_src(r, get_task(tid)), wd, tid):
+            fresh = checks.run(redo, wd, tmo, nice, env=env)
     finally:
         crease_restore(wd, mine)
     down = services_down(p, r)
@@ -1869,6 +1914,30 @@ def cmd_approve(a):
     approve_task(a.task, terminal_ask, accept_high=a.accept_high, show_diff=a.diff)
 
 
+DEP_MANIFESTS = {"package.json": "npm ci", "package-lock.json": "npm ci", "npm-shrinkwrap.json": "npm ci",
+                 "pnpm-lock.yaml": "pnpm install --frozen-lockfile", "yarn.lock": "yarn install --frozen-lockfile",
+                 "requirements.txt": ".venv/bin/pip install -r requirements.txt", "poetry.lock": "poetry install",
+                 "uv.lock": "uv sync", "pyproject.toml": None}
+
+
+def dep_sync_hint(src, pf):
+    """After a change that upgrades or adds packages lands in your tree, say how to bring your own installed
+    dependencies in line (VCCPM never installs into your repo; the crease used its own copy)."""
+    files = re.findall(r"^\+\+\+ b/(.+)$", Path(pf).read_text(errors="replace"), re.M)
+    dirs = {}
+    for f in files:
+        name = f.rsplit("/", 1)[-1]
+        if name in DEP_MANIFESTS:
+            d = f.rsplit("/", 1)[0] if "/" in f else "."
+            dirs.setdefault(d, set()).add(name)
+    for d, names in sorted(dirs.items()):
+        cmd = next((DEP_MANIFESTS[n] for n in ("package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml",
+                                                "yarn.lock", "uv.lock", "poetry.lock", "requirements.txt",
+                                                "package.json") if n in names and DEP_MANIFESTS[n]), None)
+        if cmd:
+            say(f"⚠ dependencies changed in {Path(src) / d}: run `{cmd}` there so your local installs match")
+
+
 def approve_task(tid, ask, accept_high=False, show_diff=False):
     b = board()
     t = get_task(tid)
@@ -1961,6 +2030,8 @@ def approve_task(tid, ask, accept_high=False, show_diff=False):
                     if shutil.which("gh") and "github" in remote:
                         url = sh(["gh", "pr", "create", "--fill", "--head", t["branch"]], cwd=wd, check=False).strip()
                     say(f"✓ pushed. PR: {url or pr_link(remote, t['branch']) or '(open it from the branch)'}")
+        if applied:
+            dep_sync_hint(src, pf)
         if applied or committed:
             set_task(t["id"], status="done" if (applied or committed) else t["status"])
         else:

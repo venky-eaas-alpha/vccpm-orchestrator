@@ -372,7 +372,8 @@ Entries starting with `~` or `/` are paths; a bare name or glob matches any path
 The umpire is a rule checker, not an OS sandbox: see [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
 ## Quality pipeline (every fielder change)
-1. Fielder works in a crease with your `node_modules` / `.venv` linked in (installs are blocked), self-checks
+1. Fielder works in a crease with your `node_modules` / `.venv` linked in (installs into them are blocked; to add
+   or upgrade a package it swaps the link for its own install in the crease, so your repo is never changed), self-checks
    (diff, package checks, each acceptance criterion) and reports per-criterion evidence.
 2. Third Man runs the changed packages' checks on baseline vs change. New failures → straight back to the fielder
    once (`[vccpm] check_retries`). Before a failure counts, the checks that showed it run once more on the change

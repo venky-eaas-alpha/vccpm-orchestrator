@@ -155,6 +155,8 @@ def _codex(prompt, cwd, acc, model, add_dirs, readonly, python, umpire, vccpm_en
            "-c", f"hooks.PreToolUse=[{hook('PreToolUse')}]",
            "-c", f"hooks.PostToolUse=[{hook('PostToolUse')}]",
            "-c", f"hooks.Stop=[{hook('Stop', matcher=False)}]"]
+    if not readonly:      # fielders may install packages into their own crease (the umpire keeps it there)
+        cmd += ["-c", "sandbox_workspace_write.network_access=true"]
     if acc.get("provider") in ("ollama", "lmstudio"):
         cmd += ["--oss", "--local-provider", acc["provider"]]
     for d in add_dirs:

@@ -52,6 +52,13 @@ _Last reviewed: 2026-12-05_
   planning time with a message, and the captain splits such items into one task per sub-repo (the original is
   retired). The captain also no longer briefs package installs, which fielders can't do (dependencies are linked
   from your repo); it skips them with the exact command for you to run.
+- (2026-12-19) Dependency upgrades (e.g. a CVE fix that needs a newer driver) were skipped as "needs the owner to
+  run …", because fielders could not install into the dependencies linked from your repo. A fielder now gives its
+  crease its own install (`rm` the link, `npm ci`, then the upgrade) and the umpire allows installs there; it still
+  blocks installs into a linked copy, global/user installs, pip outside the crease's venv, and `rm` through a link
+  into your repo (`rm -r node_modules/`). The Third Man's baseline run puts your repo's packages back so an upgrade's
+  breakage counts as a new failure, and `vccpm approve` prints the command to sync your own installs (`npm ci`).
+  Codex fielders get network access in their sandbox so the install can reach the registry.
 - (2026-12-09) A slow or flaky test that happened to pass in the cached baseline run but failed in the change's run
   counted as a new failure ("Fix needed"), even when it failed the same way on the original code. The Third Man
   now re-runs the checks with new failures on both sides and keeps only the failures that hold up.

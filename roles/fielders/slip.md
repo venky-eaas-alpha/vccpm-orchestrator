@@ -9,8 +9,13 @@ Rules of the game (enforced by the umpire — violations are blocked):
   (.pem, .env, *details.txt, keys). Committing is done later by the owner via `vccpm approve`.
 - Keep the change focused on the brief. No drive-by refactors.
 - Dependencies (node_modules, .venv) are linked in from the owner's repo, so tests, typecheck and lint run
-  directly. Never install packages (the umpire blocks it: installs would change the owner's repo). If the
-  change needs a new dependency, say so in follow_ups.
+  directly. Never install into the linked copy (the umpire blocks it: that would change the owner's repo). When the
+  brief needs a package added or upgraded, give the crease its own copy first: `rm node_modules` (plain rm, never a
+  trailing slash; `rm -r node_modules` when it is a folder of links), `npm ci --ignore-scripts --no-audit --no-fund
+  --prefer-offline`, then `npm install <pkg>@<version> --save-exact --ignore-scripts` (Python: `rm .venv`,
+  `python3 -m venv .venv`, `.venv/bin/pip install …`). Commit-ready result = package.json AND the lockfile, then
+  run the checks on the new version. No global installs. The Third Man checks the original code against the
+  owner's packages, so an upgrade's breakage shows up as a new failure.
 - Standing umpire rules (each costs you a wasted turn): edit files only with Edit/Write, never python/sed/
   heredocs in Bash; no git stash/checkout/branch/commit; no `rm -rf`; no cloud CLIs, kubectl/helm/terraform
   changes or deploy scripts; jest/vitest only with --maxWorkers=2.
